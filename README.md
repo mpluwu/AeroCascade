@@ -22,6 +22,14 @@ make         # lists every target and which task delivers the ones that are stil
 
 The CLI is installed into the venv: `uv run --locked --all-extras cascade --help`.
 
+## Configuration
+
+Every setting lives in [`configs/default.yaml`](configs/default.yaml). Override one key with
+`CASCADE__SECTION__KEY=value`, for example `CASCADE__KAFKA__BOOTSTRAP_SERVERS=kafka:19092` or, as
+JSON, `CASCADE__SCOPE__CARRIERS='["UA","DL"]'`. A misspelled `CASCADE__` name raises an error.
+Credentials never go in the YAML: copy `.env.example` to `.env` (git-ignored) and replace the values.
+The full precedence order is in [`docs/spec/08_infrastructure_ci_testing.md`](docs/spec/08_infrastructure_ci_testing.md) §3.
+
 ## Documentation
 
 Start with the specification at [`docs/spec/README.md`](docs/spec/README.md). Recorded decisions and

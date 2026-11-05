@@ -56,6 +56,8 @@ LightGBM install the `libgomp1` system package.
 ```
 POSTGRES_USER=cascade
 POSTGRES_PASSWORD=change-me
+POSTGRES_READONLY_USER=cascade_ro
+POSTGRES_READONLY_PASSWORD=change-me-readonly
 MINIO_ROOT_USER=cascade
 MINIO_ROOT_PASSWORD=change-me-too
 AWS_ACCESS_KEY_ID=cascade
@@ -65,7 +67,7 @@ MLFLOW_S3_ENDPOINT_URL=http://localhost:9000
 KAFKA_CLUSTER_ID=generate-once-and-keep
 CASCADE__KAFKA__BOOTSTRAP_SERVERS=localhost:9092
 CASCADE__SCORER__BENTO_URL=http://localhost:3000
-CASCADE__HTTP__USER_AGENT=cascade-mlops-course-project/0.1 (+repo url)
+CASCADE__HTTP__USER_AGENT=cascade-mlops-course-project/0.1
 CASCADE_API_KEY=change-me
 AIRFLOW_ADMIN_USER=admin
 AIRFLOW_ADMIN_PASSWORD=change-me
@@ -73,6 +75,25 @@ GRAFANA_ADMIN_PASSWORD=change-me
 ```
 Inside compose, services override hostnames (`kafka:19092`, `http://bento:3000`,
 `http://minio:9000`, `http://mlflow:5000`).
+
+`cascade.common.config.Settings` resolves each key from these sources, highest first:
+1. keyword arguments (tests);
+2. `CASCADE__SECTION__KEY` in the process environment;
+3. `CASCADE__SECTION__KEY` in `.env`;
+4. standard tool variables, process environment before `.env`, so nothing compose already shares is
+   repeated: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_READONLY_USER`,
+   `POSTGRES_READONLY_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (section `s3`),
+   `MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL` (`s3.endpoint_url`);
+5. `configs/default.yaml`.
+
+Complex values are JSON (`CASCADE__SCOPE__CARRIERS='["UA","DL"]'`). A misspelled `CASCADE__` name
+raises. Other variables in `.env` are ignored, and `os.environ` is never changed.
+
+Two variables locate the files and are read from the process environment only:
+`CASCADE_CONFIG_FILE` (otherwise the nearest `configs/default.yaml` searching upward from the
+current directory, otherwise the one in the source tree) and `CASCADE_ENV_FILE` (otherwise `.env` in
+the project root, the parent of `configs/`). Unit tests set `CASCADE_ENV_FILE` to `/dev/null` so they
+never read a developer's `.env`.
 
 ## 4. Makefile targets (wrap `cascade` CLI and compose)
 `setup, lint, fmt, typecheck, test, test-integration, smoke, up-core, up-stream, up-observe,

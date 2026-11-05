@@ -142,6 +142,7 @@ project:
   seed: 42
   data_dir: data
   reports_dir: reports
+  log_level: INFO
 
 scope:
   carriers: [UA]
@@ -253,6 +254,8 @@ replay:
 
 kafka:
   bootstrap_servers: localhost:9092   # containers override with kafka:19092
+  replication_factor: 1
+  admin_timeout_s: 30
   topics:
     replay.events.v1:    {partitions: 1, retention_hours: 168}
     scoring.requests.v1: {partitions: 6, retention_hours: 24}
@@ -278,6 +281,8 @@ http:
   user_agent: "cascade-mlops-course-project/0.1"   # add the repo URL once a public repo exists
   timeout_s: 300
   max_retries: 5
+  backoff_base_s: 5             # retry delay = backoff_base_s * 2^n: 5, 10, 20, ...
+  cache_dir: data/cache/http    # relative paths are anchored at the project root
   iem_sleep_s: 1.5
   awc_min_interval_s: 60
   nas_poll_s: 120
@@ -286,6 +291,31 @@ live:                          # P1
   metar_poll_s: 300
   taf_poll_s: 900
   stations: hubs               # hubs | network
+
+# Connection sections. Credentials are never here: they come from the environment (chapter 08 §3).
+postgres:                      # user comes from POSTGRES_USER, default cascade
+  host: localhost
+  port: 5432
+  database: cascade
+  readonly_user: cascade_ro
+  connect_timeout_s: 5
+
+redis:
+  host: localhost
+  port: 6379
+  db: 0
+
+mlflow:
+  tracking_uri: http://localhost:5000
+  healthcheck_experiment: cascade-healthcheck
+
+s3:
+  endpoint_url: http://localhost:9000
+  region: us-east-1
+  buckets:
+    mlflow_artifacts: mlflow-artifacts
+    dvc: dvc
+    reports: reports
 ```
 
 ## 7. Services and ports (host side binds to 127.0.0.1)

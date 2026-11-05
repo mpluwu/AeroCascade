@@ -1,0 +1,609 @@
+"""Typed, frozen configuration: one object every pipeline, service and test reads.
+
+Why this exists: ``configs/default.yaml`` holds every tunable (golden rule "no magic numbers"), and
+each deployment changes only what differs between a laptop and a container. The rules below keep
+that safe:
+
+* **Precedence** (highest first): keyword arguments, ``CASCADE__SECTION__KEY`` in the process
+  environment, ``CASCADE__SECTION__KEY`` in ``.env``, standard tool variables, YAML. Tool variables
+  (``POSTGRES_USER``, ``AWS_ACCESS_KEY_ID``, ...) are what compose already shares with its
+  containers, so reading them here means no value has to be repeated in ``.env``.
+* **Typos fail loudly.** Every section forbids unknown keys and unknown ``CASCADE__`` sections
+  raise, because a misspelled override that silently falls back to a default looks exactly like a
+  working system while running on the wrong value.
+* **Secrets stay out of output.** They are ``SecretStr``, default ``None``, and excluded from
+  ``repr`` and from dumps, so a logged or hashed config can never carry them. Validation errors hide
+  their input for the same reason: otherwise a misspelled ``CASCADE__POSTGRES__PASSWORD`` would
+  print the password inside the error that reports the typo.
+* **Immutable.** Models are frozen and sequences are tuples, so one consumer cannot change the
+  cached instance behind the back of another.
+
+Loading never changes ``os.environ``: the config file and ``.env`` are read as data, so importing
+this module has no effect on child processes or other libraries.
+"""
+
+from __future__ import annotations
+
+import os
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, StringConstraints
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
+
+_ENV_PREFIX = "CASCADE__"
+_ENV_DELIMITER = "__"
+_CONFIG_FILE_VARIABLE = "CASCADE_CONFIG_FILE"
+_ENV_FILE_VARIABLE = "CASCADE_ENV_FILE"
+_DEFAULT_CONFIG_RELATIVE = Path("configs") / "default.yaml"
+
+# Standard variables that compose and the client tools already share, mapped to (section, key).
+_TOOL_VARIABLES: dict[str, tuple[str, str]] = {
+    "POSTGRES_USER": ("postgres", "user"),
+    "POSTGRES_PASSWORD": ("postgres", "password"),
+    "POSTGRES_READONLY_USER": ("postgres", "readonly_user"),
+    "POSTGRES_READONLY_PASSWORD": ("postgres", "readonly_password"),
+    "AWS_ACCESS_KEY_ID": ("s3", "access_key_id"),
+    "AWS_SECRET_ACCESS_KEY": ("s3", "secret_access_key"),
+    "MLFLOW_TRACKING_URI": ("mlflow", "tracking_uri"),
+    "MLFLOW_S3_ENDPOINT_URL": ("s3", "endpoint_url"),
+}
+
+YearMonth = Annotated[str, StringConstraints(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+
+
+def _secret_field() -> Any:
+    """Declare a credential: ``None`` unless the environment supplies it, and never dumped."""
+    return Field(default=None, repr=False, exclude=True)
+
+
+class _Section(BaseModel):
+    """Base for every config section: unknown keys are errors and values cannot change."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class ProjectSettings(_Section):
+    """Project identity, the global seed, data locations and log verbosity."""
+
+    name: str
+    seed: int
+    data_dir: Path
+    reports_dir: Path
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+class ScopeSettings(_Section):
+    """What data the project covers: carriers, hubs and the month range."""
+
+    carriers: tuple[str, ...]
+    hubs: tuple[str, ...]
+    data_start: YearMonth
+    data_end: YearMonth
+    stats_start: YearMonth
+    sample_month: YearMonth
+    exclude_airports: tuple[str, ...]
+
+
+class SplitsSettings(_Section):
+    """Time-based splits by scheduled departure date; a replay end of ``None`` means latest."""
+
+    train: tuple[date, date]
+    valid: tuple[date, date]
+    test: tuple[date, date]
+    replay: tuple[date, date | None]
+
+
+class PredictionSettings(_Section):
+    """The label threshold and when flights get scored."""
+
+    delay_threshold_min: int
+    horizons_min: tuple[int, ...]
+    primary_horizon_min: int
+    scoring_window_min: int
+    cascade_lookahead_hours: int
+    metar_retrigger: Literal["none", "fltcat_change"]
+
+
+class EventsSettings(_Section):
+    """When each kind of information counts as available (golden rule 1)."""
+
+    schedule_lead_hours: int
+    metar_latency_min: int
+    taf_latency_min: int
+    clock_tick_min: int
+    cancel_known_at: str
+    divert_known_at: str
+
+
+class RotationSettings(_Section):
+    """Rules for chaining legs of one aircraft and for its minimum turn time."""
+
+    max_turn_hours: int
+    chain_lookback_hours: int
+    min_turn_default_min: int
+    min_turn_bounds_min: tuple[int, int]
+    min_turn_quantile: float
+
+
+class FeaturesSettings(_Section):
+    """Feature engine windows, caps and statistics smoothing."""
+
+    schema_version: str
+    weather_lookback_hours: int
+    metar_max_age_min: int
+    overdue_lookback_min: int
+    stats_lookback_months: int
+    stats_min_count: int
+    stats_prior_weight: float
+    ceiling_cap_ft: int
+    visibility_cap_sm: float
+    holiday_window_days: int
+
+
+class LgbmSettings(_Section):
+    """LightGBM training parameters."""
+
+    objective: str
+    learning_rate: float
+    num_leaves: int
+    min_data_in_leaf: int
+    feature_fraction: float
+    bagging_fraction: float
+    bagging_freq: int
+    lambda_l2: float
+    n_estimators: int
+    early_stopping_rounds: int
+
+
+class TuningSettings(_Section):
+    """Limits of the Optuna search."""
+
+    enabled: bool
+    n_trials: int
+    timeout_min: int
+
+
+class TrainingSettings(_Section):
+    """Training data sampling, model parameters and calibration."""
+
+    horizon_sampling: dict[str, float]
+    max_rows: int
+    float_dtype: Literal["float32", "float64"]
+    categorical: tuple[str, ...]
+    monotone_increasing: tuple[str, ...]
+    lgbm: LgbmSettings
+    calibration: str
+    quantiles: tuple[float, ...]
+    delay_clip_min: int
+    tuning: TuningSettings
+    retrain_window_months: int
+
+
+class RegistrySettings(_Section):
+    """MLflow registered model name and aliases."""
+
+    model_name: str
+    champion_alias: str
+    challenger_alias: str
+    previous_alias: str
+
+
+class PromotionSettings(_Section):
+    """The explicit gate a challenger must pass before it becomes champion."""
+
+    primary_metric: str
+    min_gain: float
+    max_slice_regression: float
+    max_ece: float
+    min_shadow_labels: int
+    initial_min_gain_vs_baseline: float
+
+
+class AlertSettings(_Section):
+    """Thresholds that turn monitoring metrics into alerts."""
+
+    drift_share_warn: float
+    pr_auc_drop: float
+    consecutive_windows: int
+    stale_metar_share: float
+    base_rate_shift_abs: float
+
+
+class MonitoringSettings(_Section):
+    """Monitoring windows, drift inputs and alert thresholds."""
+
+    window_hours: int
+    report_window_hours: int
+    label_completeness: float
+    reference_rows: int
+    current_sample_rows: int
+    drift_features: tuple[str, ...]
+    alerts: AlertSettings
+
+
+class ReplaySettings(_Section):
+    """Replay producer defaults."""
+
+    topic: str
+    default_speed: int
+    warmup_hours: int
+
+
+class TopicSettings(_Section):
+    """Size and retention of one Kafka topic."""
+
+    partitions: int
+    retention_hours: int
+
+
+class KafkaSettings(_Section):
+    """Kafka connection and topics; names such as ``replay.events.v1`` are dict keys."""
+
+    bootstrap_servers: str
+    replication_factor: int
+    admin_timeout_s: int
+    topics: dict[str, TopicSettings]
+
+
+class ScorerSettings(_Section):
+    """Scorer worker: where BentoML is and how requests get batched."""
+
+    bento_url: str
+    max_batch: int
+    max_wait_ms: int
+    shadow: bool
+    max_retries: int
+
+
+class DashboardSettings(_Section):
+    """OCC dashboard refresh and ranking weights."""
+
+    refresh_seconds: int
+    ranking_alpha: float
+    ranking_beta: float
+    alert_budget_share: float
+
+
+class HttpSettings(_Section):
+    """Etiquette for public APIs (02 section 2): identification, retries and pacing."""
+
+    user_agent: str
+    timeout_s: float
+    max_retries: int = Field(ge=0)
+    backoff_base_s: float = Field(ge=0)
+    cache_dir: Path
+    iem_sleep_s: float
+    awc_min_interval_s: float
+    nas_poll_s: int
+
+
+class LiveSettings(_Section):
+    """Live polling intervals (P1)."""
+
+    metar_poll_s: int
+    taf_poll_s: int
+    stations: Literal["hubs", "network"]
+
+
+class PostgresSettings(_Section):
+    """Postgres connection; ``user`` and both passwords come from the environment."""
+
+    host: str
+    port: int
+    database: str
+    user: str = "cascade"
+    readonly_user: str
+    connect_timeout_s: int
+    password: SecretStr | None = _secret_field()
+    readonly_password: SecretStr | None = _secret_field()
+
+
+class RedisSettings(_Section):
+    """Redis connection (Feast online store)."""
+
+    host: str
+    port: int
+    db: int
+
+
+class MlflowSettings(_Section):
+    """MLflow tracking server."""
+
+    tracking_uri: str
+    healthcheck_experiment: str
+
+
+class S3BucketSettings(_Section):
+    """Bucket names on the S3 endpoint."""
+
+    mlflow_artifacts: str
+    dvc: str
+    reports: str
+
+
+class S3Settings(_Section):
+    """S3 endpoint (MinIO locally); credentials come from the environment."""
+
+    endpoint_url: str
+    region: str
+    buckets: S3BucketSettings
+    access_key_id: SecretStr | None = _secret_field()
+    secret_access_key: SecretStr | None = _secret_field()
+
+
+@dataclass(frozen=True)
+class _SourcePaths:
+    """The files one settings load reads, and the root that relative data paths anchor to."""
+
+    config_file: Path
+    env_file: Path | None
+    project_root: Path
+
+
+# pydantic-settings builds its sources in a classmethod that sees no instance, so ``load_settings``
+# hands its explicit paths over through this variable. A ContextVar keeps concurrent loads apart.
+_requested_paths: ContextVar[_SourcePaths | None] = ContextVar(
+    "cascade_settings_paths", default=None
+)
+
+
+def _existing_file(path: Path, origin: str) -> Path:
+    """Return ``path`` as absolute, or raise: a mistyped explicit path must not be ignored."""
+    resolved = path.expanduser().resolve()
+    if not resolved.exists():
+        raise FileNotFoundError(f"{origin} points to a missing file: {resolved}")
+    return resolved
+
+
+def _discover_config_file() -> Path:
+    """Find the YAML: ``CASCADE_CONFIG_FILE``, then upward from cwd, then the source tree.
+
+    The upward search lets commands run from any repo subdirectory. The source tree fallback covers
+    an editable install run from outside the repo. A wheel in site-packages has neither, so images
+    set ``CASCADE_CONFIG_FILE``.
+    """
+    explicit = os.environ.get(_CONFIG_FILE_VARIABLE)
+    if explicit:
+        return _existing_file(Path(explicit), _CONFIG_FILE_VARIABLE)
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        candidate = directory / _DEFAULT_CONFIG_RELATIVE
+        if candidate.is_file():
+            return candidate.resolve()
+    fallback = Path(__file__).resolve().parents[3] / _DEFAULT_CONFIG_RELATIVE
+    if fallback.is_file():
+        return fallback
+    raise FileNotFoundError(
+        f"No {_DEFAULT_CONFIG_RELATIVE} above {cwd} or in the source tree; "
+        f"set {_CONFIG_FILE_VARIABLE}."
+    )
+
+
+def _project_root(config_file: Path) -> Path:
+    """Anchor relative data paths: the parent of ``configs/``, else the YAML's own directory."""
+    parent = config_file.parent
+    return parent.parent if parent.name == _DEFAULT_CONFIG_RELATIVE.parent.name else parent
+
+
+def _resolve_paths(config_file: Path | None, env_file: Path | None) -> _SourcePaths:
+    """Decide which files one load reads; explicit arguments win over discovery."""
+    config = (
+        _existing_file(Path(config_file), "config_file")
+        if config_file is not None
+        else _discover_config_file()
+    )
+    root = _project_root(config)
+    explicit_env = os.environ.get(_ENV_FILE_VARIABLE)
+    dotenv: Path | None
+    if env_file is not None:
+        dotenv = _existing_file(Path(env_file), "env_file")
+    elif explicit_env:
+        dotenv = _existing_file(Path(explicit_env), _ENV_FILE_VARIABLE)
+    else:
+        # A missing default .env is normal: containers get their variables from compose.
+        candidate = root / ".env"
+        dotenv = candidate if candidate.is_file() else None
+    return _SourcePaths(config_file=config, env_file=dotenv, project_root=root)
+
+
+def _active_paths() -> _SourcePaths:
+    """Return the paths ``load_settings`` asked for; a direct ``Settings()`` discovers them."""
+    return _requested_paths.get() or _resolve_paths(None, None)
+
+
+def _reject_unknown_sections(settings_cls: type[BaseSettings], source: EnvSettingsSource) -> None:
+    """Raise on ``CASCADE__<unknown section>__...``.
+
+    Section models catch a misspelled key, but pydantic-settings only looks up the fields it knows,
+    so a misspelled section name would otherwise be skipped without any error. Only the variable
+    name is reported, never its value.
+    """
+    prefix = _ENV_PREFIX.lower()
+    for name in source.env_vars:
+        if not name.startswith(prefix):
+            continue
+        section = name[len(prefix) :].split(_ENV_DELIMITER.lower(), 1)[0]
+        if section not in settings_cls.model_fields:
+            raise ValueError(f"{name.upper()}: {section!r} is not a config section")
+
+
+class _ToolVariablesSource(PydanticBaseSettingsSource):
+    """Read standard tool variables into their sections, the process environment before ``.env``.
+
+    It reuses the two environment sources' parsed variables, so an empty value means unset here
+    just as it does for ``CASCADE__`` names. Compose often passes ``${VAR:-}`` as an empty string,
+    which must not blank out a value set elsewhere.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        process_env: EnvSettingsSource,
+        dotenv: DotEnvSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._process_env = process_env
+        self._dotenv = dotenv
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        """Satisfy the abstract interface; values come from ``__call__`` because they are nested."""
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        """Return the tool variables that are set, as ``{section: {key: value}}``."""
+        values: dict[str, Any] = {}
+        for variable, (section, key) in _TOOL_VARIABLES.items():
+            name = variable.lower()
+            value = self._process_env.env_vars.get(name) or self._dotenv.env_vars.get(name)
+            if value:
+                values.setdefault(section, {})[key] = value
+        return values
+
+
+class Settings(BaseSettings):
+    """All Cascade configuration, one typed section per top-level YAML key."""
+
+    # dotenv_filtering: .env also holds variables for compose, MinIO and Airflow, and with
+    # extra="forbid" pydantic-settings would otherwise report each of them as an unknown field.
+    model_config = SettingsConfigDict(
+        env_prefix=_ENV_PREFIX,
+        env_nested_delimiter=_ENV_DELIMITER,
+        env_ignore_empty=True,
+        dotenv_filtering="only_existing",
+        extra="forbid",
+        frozen=True,
+        hide_input_in_errors=True,
+    )
+
+    project: ProjectSettings
+    scope: ScopeSettings
+    splits: SplitsSettings
+    prediction: PredictionSettings
+    events: EventsSettings
+    rotation: RotationSettings
+    features: FeaturesSettings
+    training: TrainingSettings
+    registry: RegistrySettings
+    promotion: PromotionSettings
+    monitoring: MonitoringSettings
+    replay: ReplaySettings
+    kafka: KafkaSettings
+    scorer: ScorerSettings
+    dashboard: DashboardSettings
+    http: HttpSettings
+    live: LiveSettings
+    postgres: PostgresSettings
+    redis: RedisSettings
+    mlflow: MlflowSettings
+    s3: S3Settings
+
+    _root: Path = PrivateAttr()
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Order the sources; pydantic-settings deep-merges them, so each overrides key by key."""
+        paths = _active_paths()
+        process_env = EnvSettingsSource(settings_cls)
+        dotenv = DotEnvSettingsSource(settings_cls, env_file=paths.env_file)
+        _reject_unknown_sections(settings_cls, process_env)
+        _reject_unknown_sections(settings_cls, dotenv)
+        return (
+            init_settings,
+            process_env,
+            dotenv,
+            _ToolVariablesSource(settings_cls, process_env, dotenv),
+            YamlConfigSettingsSource(settings_cls, yaml_file=paths.config_file),
+        )
+
+    def model_post_init(self, context: Any, /) -> None:
+        """Remember the project root, so data paths do not depend on the current directory."""
+        self._root = _active_paths().project_root
+
+    @property
+    def project_root(self) -> Path:
+        """The directory that relative paths in this config are anchored to."""
+        return self._root
+
+    @property
+    def data_path(self) -> Path:
+        """Absolute data directory, the same from any working directory."""
+        return (self._root / self.project.data_dir).resolve()
+
+    @property
+    def reports_path(self) -> Path:
+        """Absolute reports directory, the same from any working directory."""
+        return (self._root / self.project.reports_dir).resolve()
+
+    @property
+    def http_cache_path(self) -> Path:
+        """Absolute HTTP cache directory, the value to pass to ``HttpClient``."""
+        return (self._root / self.http.cache_dir).resolve()
+
+    def hashable_dump(self) -> dict[str, Any]:
+        """Return the settings that define an experiment, for the config hash in ``sim_runs``.
+
+        A config hash must say "same experiment" (golden rule 5), so it may only cover values that
+        can change results. Host names, connection sections, paths and log verbosity differ between
+        a laptop and a container running the identical experiment, so they are left out. Secrets are
+        already excluded from every dump.
+        """
+        return self.model_dump(
+            mode="json",
+            exclude={
+                "project": {"data_dir", "reports_dir", "log_level"},
+                "kafka": {"bootstrap_servers"},
+                "scorer": {"bento_url"},
+                "http": {"cache_dir"},
+                "postgres": True,
+                "redis": True,
+                "mlflow": True,
+                "s3": True,
+            },
+        )
+
+
+def load_settings(
+    config_file: Path | str | None = None,
+    env_file: Path | str | None = None,
+    **overrides: Any,
+) -> Settings:
+    """Build a fresh ``Settings``, optionally from explicit files; meant for tests and tools.
+
+    ``overrides`` are the keyword arguments at the top of the precedence order, for example
+    ``kafka={"bootstrap_servers": "broker:9092"}``.
+    """
+    paths = _resolve_paths(
+        Path(config_file) if config_file is not None else None,
+        Path(env_file) if env_file is not None else None,
+    )
+    token = _requested_paths.set(paths)
+    try:
+        return Settings(**overrides)
+    finally:
+        _requested_paths.reset(token)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings, parsed once because they cannot change after startup."""
+    return load_settings()
