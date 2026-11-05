@@ -133,6 +133,7 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = [
     "boto3.*",
+    "botocore.*",
     "defusedxml.*",
     "evidently.*",
     "pandas.*",
@@ -142,3 +143,9 @@ module = [
     "sklearn.*",
 ]
 ignore_missing_imports = true
+
+# confluent_kafka.admin re-exports its public classes without listing them in __all__, which --strict
+# would otherwise reject; the alternative is importing from its private submodules.
+[[tool.mypy.overrides]]
+module = "confluent_kafka.admin"
+implicit_reexport = true

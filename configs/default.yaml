@@ -183,3 +183,9 @@ s3:
     mlflow_artifacts: mlflow-artifacts
     dvc: dvc
     reports: reports
+
+# `cascade check core`: a dead service must fail in seconds, so every client gets these limits.
+health:
+  client_timeout_s: 5          # connect and read limit of one client call, with client retries off
+  check_timeout_s: 30          # hard limit of one whole check, lazy imports of heavy clients included
+  redis_probe_ttl_s: 10        # the probe key expires by itself if a check dies halfway

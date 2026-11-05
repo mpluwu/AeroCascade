@@ -1,0 +1,19 @@
+# Keeps secrets and data out of the build context, and so out of every image layer.
+.env
+.env.*
+data
+mlruns
+reports
+.venv
+.git
+docs
+tests
+**/__pycache__
+**/*.py[cod]
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.hypothesis
+.coverage
+.coverage.*
+htmlcov

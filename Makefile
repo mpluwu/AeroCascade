@@ -5,6 +5,13 @@ SHELL := bash
 # plain `uv run` would install only the base dependencies and so would miss ruff, mypy and pytest.
 UV_RUN := uv run --locked --all-extras
 
+COMPOSE_CORE := docker compose --profile core
+COMPOSE_ALL := docker compose --profile "*"
+CORE_LONG_RUNNING := kafka postgres redis minio mlflow
+CORE_INIT_JOBS := kafka-init minio-init
+# Long enough for a first start, which also runs MLflow's database migrations.
+UP_TIMEOUT_S ?= 300
+
 SERVICE ?=
 VERSION ?=
 START ?=
@@ -14,7 +21,7 @@ SPEED ?= 300
 # A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
 not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see the task list)" >&2; exit 1
 
-.PHONY: help setup lint fmt typecheck test test-integration smoke \
+.PHONY: help setup env lint fmt typecheck test test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features stats train tune evaluate ablations \
 	promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
@@ -27,6 +34,13 @@ help: ## List the targets
 setup: ## Create the uv venv with all extras and install the pre-commit hooks
 	uv sync --locked --all-extras
 	$(UV_RUN) pre-commit install
+
+env: ## Create .env with random secrets; an existing file is kept
+	python3 scripts/init_env.py
+
+# A real file target: compose cannot start without it, and it is generated only when absent.
+.env:
+	python3 scripts/init_env.py
 
 lint: ## Check lint and formatting without changing files
 	$(UV_RUN) ruff check .
@@ -43,14 +57,25 @@ typecheck: ## Run mypy on the package, then --strict on the packages that must b
 test: ## Run unit tests with coverage; never needs docker
 	$(UV_RUN) pytest tests/unit --cov --cov-report=term-missing
 
-test-integration: ## Run tests that need docker services (T1.8)
-	$(call not_implemented,T1.8)
+test-integration: ## Run tests that need docker services; start them first with make up-core
+	$(UV_RUN) pytest tests/integration -m integration
 
 smoke: ## Run the whole pipeline on synthetic fixtures, no docker (T1.10)
 	$(call not_implemented,T1.10)
 
-up-core: ## Start kafka, postgres, redis, minio, mlflow (T0.3)
-	$(call not_implemented,T0.3)
+# `up --wait` cannot judge a one-shot job with no dependents, and is wrong both ways (measured on
+# Compose 5.6.1): it fails with "exited (0)" if the job already finished, and calls it healthy if it
+# is still running, so a job that fails later still gives exit 0. So --wait gets only the long-running
+# services, which also covers minio-init because mlflow depends on it. kafka-init then starts on its
+# own, and `compose wait` reports each job's real exit code, whenever the job finishes.
+up-core: .env ## Build and start the core services; exits 0 only when all are healthy and init jobs succeeded
+	$(COMPOSE_CORE) build
+	$(COMPOSE_CORE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(CORE_LONG_RUNNING)
+	$(COMPOSE_CORE) up --detach kafka-init
+	@for job in $(CORE_INIT_JOBS); do \
+		timeout $(UP_TIMEOUT_S) $(COMPOSE_CORE) wait $$job >/dev/null 2>&1 || { \
+			echo "make up-core: init job $$job failed, see: make logs SERVICE=$$job" >&2; exit 1; }; \
+	done
 
 up-stream: ## Start bento and the streaming workers (T1.8)
 	$(call not_implemented,T1.8)
@@ -67,20 +92,20 @@ up-tools: ## Start kafka-ui (T7.11)
 up-all: ## Start every profile (T5.4)
 	$(call not_implemented,T5.4)
 
-down: ## Stop all compose services (T0.3)
-	$(call not_implemented,T0.3)
+down: .env ## Stop and remove all compose services; volumes stay, so data is kept
+	$(COMPOSE_ALL) down
 
-ps: ## Show compose services (T0.3)
-	$(call not_implemented,T0.3)
+ps: .env ## Show compose services, including finished init jobs
+	$(COMPOSE_ALL) ps --all
 
-logs: ## Follow one service's logs: make logs SERVICE=kafka (T0.3)
-	$(call not_implemented,T0.3)
+logs: .env ## Follow one service's logs: make logs SERVICE=kafka
+	$(COMPOSE_ALL) logs --follow $(SERVICE)
 
-check-core: ## Health-check the running core services (T0.3)
-	$(call not_implemented,T0.3)
+check-core: ## Prove the running core services work; exits 1 if any check fails
+	$(UV_RUN) cascade check core
 
-kafka-topics: ## Create the Kafka topics from config (T0.3)
-	$(call not_implemented,T0.3)
+kafka-topics: ## Create the Kafka topics from config, from the host
+	$(UV_RUN) cascade kafka create-topics
 
 data-sample: ## Ingest and normalize the sample month (T1.2 and T1.3)
 	$(call not_implemented,T1.2 and T1.3)

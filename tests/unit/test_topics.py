@@ -1,0 +1,248 @@
+"""Topic specs and ``create_topics`` against a fake admin that behaves like the real client."""
+
+from collections.abc import Iterable
+from concurrent.futures import Future
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from confluent_kafka import KafkaError, KafkaException
+from confluent_kafka.admin import AlterConfigOpType, ConfigEntry, ConfigResource, NewTopic
+
+from cascade.common.config import Settings, load_settings
+from cascade.events.topics import (
+    TopicError,
+    TopicPartitionMismatchError,
+    TopicResult,
+    TopicSpec,
+    TopicState,
+    create_topics,
+    list_topics,
+    topic_problems,
+    topic_specs,
+)
+
+TWO_TOPICS = {
+    "replay.events.v1": {"partitions": 1, "retention_hours": 168},
+    "scoring.requests.v1": {"partitions": 6, "retention_hours": 24},
+}
+WEEK_MS = 604_800_000
+DAY_MS = 86_400_000
+
+
+def settings_with_two_topics() -> Settings:
+    """Return real settings narrowed to two topics, by giving the config file only those."""
+    settings = load_settings()
+    kafka = settings.kafka.model_copy(update={"topics": _as_topics(TWO_TOPICS)})
+    return settings.model_copy(update={"kafka": kafka})
+
+
+def _as_topics(raw: dict[str, dict[str, int]]) -> dict[str, Any]:
+    return {name: SimpleNamespace(**values) for name, values in raw.items()}
+
+
+def _done(value: Any = None, error: Exception | None = None) -> Future[Any]:
+    future: Future[Any] = Future()
+    if error is not None:
+        future.set_exception(error)
+    else:
+        future.set_result(value)
+    return future
+
+
+class FakeAdmin:
+    """Holds ``{topic: (partitions, retention_ms)}`` and applies what the real admin would."""
+
+    def __init__(self, topics: dict[str, tuple[int, int]] | None = None) -> None:
+        self.topics = dict(topics or {})
+        self.created: list[str] = []
+        self.altered: list[str] = []
+        self.create_error: dict[str, KafkaError] = {}
+        self.appear_on_create: dict[str, tuple[int, int]] = {}
+        self.unreachable = False
+
+    def list_topics(self, timeout: float) -> Any:
+        if self.unreachable:
+            raise KafkaException(KafkaError(KafkaError._TRANSPORT))
+        names = {name: value[0] for name, value in self.topics.items()}
+        names["__consumer_offsets"] = 50
+        return SimpleNamespace(
+            topics={
+                name: SimpleNamespace(partitions=dict.fromkeys(range(count)))
+                for name, count in names.items()
+            }
+        )
+
+    def create_topics(
+        self, new_topics: Iterable[NewTopic], operation_timeout: float, request_timeout: float
+    ) -> dict[str, Future[Any]]:
+        futures: dict[str, Future[Any]] = {}
+        for topic in new_topics:
+            if topic.topic in self.create_error:
+                self.topics.update(self.appear_on_create)
+                futures[topic.topic] = _done(
+                    error=KafkaException(self.create_error[topic.topic]),
+                )
+                continue
+            self.created.append(topic.topic)
+            retention = int(topic.config["retention.ms"])
+            self.topics[topic.topic] = (topic.num_partitions, retention)
+            futures[topic.topic] = _done()
+        return futures
+
+    def describe_configs(
+        self, resources: Iterable[ConfigResource], request_timeout: float
+    ) -> dict[ConfigResource, Future[Any]]:
+        return {
+            resource: _done(
+                {"retention.ms": ConfigEntry("retention.ms", str(self.topics[resource.name][1]))}
+            )
+            for resource in resources
+        }
+
+    def incremental_alter_configs(
+        self, resources: Iterable[ConfigResource], request_timeout: float
+    ) -> dict[ConfigResource, Future[Any]]:
+        futures: dict[ConfigResource, Future[Any]] = {}
+        for resource in resources:
+            entry = resource.incremental_configs[0]
+            assert entry.name == "retention.ms"
+            assert entry.incremental_operation == AlterConfigOpType.SET
+            self.topics[resource.name] = (self.topics[resource.name][0], int(entry.value))
+            self.altered.append(resource.name)
+            futures[resource] = _done()
+        return futures
+
+
+# --- Pure specs -----------------------------------------------------------------------------------
+
+
+def test_specs_cover_every_config_topic_with_retention_in_milliseconds() -> None:
+    settings = load_settings()
+    specs = {spec.name: spec for spec in topic_specs(settings)}
+    assert set(specs) == set(settings.kafka.topics)
+    assert specs["replay.events.v1"] == TopicSpec(
+        name="replay.events.v1", partitions=1, replication_factor=1, retention_ms=WEEK_MS
+    )
+    assert specs["scoring.requests.v1"].partitions == 6
+    assert specs["scoring.requests.v1"].retention_ms == DAY_MS
+
+
+def test_retention_ms_is_an_exact_integer_for_every_topic() -> None:
+    settings = load_settings()
+    for spec in topic_specs(settings):
+        assert isinstance(spec.retention_ms, int)
+        assert spec.retention_ms == settings.kafka.topics[spec.name].retention_hours * 3_600_000
+
+
+# --- create_topics --------------------------------------------------------------------------------
+
+
+def test_missing_topics_are_created_with_their_config() -> None:
+    admin = FakeAdmin()
+    results = create_topics(settings_with_two_topics(), admin=admin)
+    assert results == [
+        TopicResult("replay.events.v1", "created"),
+        TopicResult("scoring.requests.v1", "created"),
+    ]
+    assert admin.topics == {"replay.events.v1": (1, WEEK_MS), "scoring.requests.v1": (6, DAY_MS)}
+
+
+def test_existing_matching_topics_are_left_alone() -> None:
+    admin = FakeAdmin({"replay.events.v1": (1, WEEK_MS), "scoring.requests.v1": (6, DAY_MS)})
+    results = create_topics(settings_with_two_topics(), admin=admin)
+    assert {result.action for result in results} == {"unchanged"}
+    assert admin.created == []
+    assert admin.altered == []
+
+
+def test_running_twice_is_idempotent() -> None:
+    admin = FakeAdmin()
+    settings = settings_with_two_topics()
+    create_topics(settings, admin=admin)
+    second = create_topics(settings, admin=admin)
+    assert {result.action for result in second} == {"unchanged"}
+    assert len(admin.created) == 2
+
+
+def test_existing_topic_gets_its_retention_aligned_to_the_config() -> None:
+    admin = FakeAdmin({"replay.events.v1": (1, 1_000), "scoring.requests.v1": (6, DAY_MS)})
+    results = create_topics(settings_with_two_topics(), admin=admin)
+    assert TopicResult("replay.events.v1", "retention_updated") in results
+    assert TopicResult("scoring.requests.v1", "unchanged") in results
+    assert admin.topics["replay.events.v1"] == (1, WEEK_MS)
+    assert admin.altered == ["replay.events.v1"]
+
+
+def test_partition_mismatch_raises_and_changes_nothing() -> None:
+    # The replay topic is the case that matters: 3 partitions would destroy the total order.
+    admin = FakeAdmin({"replay.events.v1": (3, 1_000)})
+    with pytest.raises(TopicPartitionMismatchError) as caught:
+        create_topics(settings_with_two_topics(), admin=admin)
+    message = str(caught.value)
+    assert "replay.events.v1 has 3" in message
+    assert "config says 1" in message
+    assert "ADR-004" in message
+    # Neither the missing topic was created nor the wrong retention touched.
+    assert admin.created == []
+    assert admin.altered == []
+    assert admin.topics == {"replay.events.v1": (3, 1_000)}
+
+
+def test_topic_created_by_another_process_counts_as_existing() -> None:
+    admin = FakeAdmin()
+    admin.create_error["replay.events.v1"] = KafkaError(KafkaError.TOPIC_ALREADY_EXISTS)
+    admin.appear_on_create["replay.events.v1"] = (1, 5_000)
+    results = create_topics(settings_with_two_topics(), admin=admin)
+    assert TopicResult("replay.events.v1", "retention_updated") in results
+    assert TopicResult("scoring.requests.v1", "created") in results
+    assert admin.topics["replay.events.v1"] == (1, WEEK_MS)
+
+
+def test_topic_created_with_other_partitions_by_another_process_still_raises() -> None:
+    admin = FakeAdmin()
+    admin.create_error["replay.events.v1"] = KafkaError(KafkaError.TOPIC_ALREADY_EXISTS)
+    admin.appear_on_create["replay.events.v1"] = (3, WEEK_MS)
+    with pytest.raises(TopicPartitionMismatchError):
+        create_topics(settings_with_two_topics(), admin=admin)
+
+
+def test_other_create_error_raises_a_topic_error() -> None:
+    admin = FakeAdmin()
+    admin.create_error["replay.events.v1"] = KafkaError(KafkaError.INVALID_REPLICATION_FACTOR)
+    with pytest.raises(TopicError, match=r"create replay\.events\.v1"):
+        create_topics(settings_with_two_topics(), admin=admin)
+
+
+def test_unreachable_broker_raises_a_topic_error() -> None:
+    admin = FakeAdmin()
+    admin.unreachable = True
+    with pytest.raises(TopicError, match="cannot reach the broker"):
+        create_topics(settings_with_two_topics(), admin=admin)
+
+
+# --- list_topics and topic_problems ---------------------------------------------------------------
+
+
+def test_list_topics_reports_broker_state_without_internal_topics() -> None:
+    admin = FakeAdmin({"replay.events.v1": (1, WEEK_MS)})
+    states = list_topics(settings_with_two_topics(), admin=admin)
+    assert states == {"replay.events.v1": TopicState("replay.events.v1", 1, WEEK_MS)}
+
+
+def test_topic_problems_is_empty_when_the_broker_matches() -> None:
+    states = {
+        "replay.events.v1": TopicState("replay.events.v1", 1, WEEK_MS),
+        "scoring.requests.v1": TopicState("scoring.requests.v1", 6, DAY_MS),
+    }
+    assert topic_problems(settings_with_two_topics(), states) == []
+
+
+def test_topic_problems_names_each_difference() -> None:
+    states = {"replay.events.v1": TopicState("replay.events.v1", 2, 1_000)}
+    problems = topic_problems(settings_with_two_topics(), states)
+    assert problems == [
+        "replay.events.v1: 2 partitions, config says 1",
+        f"replay.events.v1: retention.ms 1000, config says {WEEK_MS}",
+        "scoring.requests.v1: missing",
+    ]

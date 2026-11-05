@@ -41,7 +41,9 @@ normalize_app = _group(
 validate_app = _group(
     "validate", "Run the Great Expectations suites and quarantine failures. Delivered by T2.3."
 )
-kafka_app = _group("kafka", "Create the Kafka topics named in the config. Delivered by T0.3.")
+kafka_app = _group(
+    "kafka", "Create and list the Kafka topics named in the config. Delivered by T0.3."
+)
 events_app = _group("events", "Build the time-ordered event log. Delivered by T1.4.")
 features_app = _group(
     "features",
@@ -76,3 +78,60 @@ report_app = _group(
     "report", "Export data and evaluation figures, tables and metrics. Delivered by T2.5 and T6.1."
 )
 demo_app = _group("demo", "Run the skeleton demo and the scripted demo. Delivered by T1.10, T7.11.")
+check_app = _group("check", "Health-check the running services. Delivered by T0.3.")
+
+
+@kafka_app.command("create-topics")
+def kafka_create_topics() -> None:
+    """Make the broker match the config: create what is missing, align retention.
+
+    Safe to run again. A partition mismatch fails and changes nothing.
+    """
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging, get_logger
+    from cascade.events.topics import TopicError, create_topics
+
+    configure_logging("kafka-init")
+    log = get_logger(__name__)
+    try:
+        results = create_topics(get_settings())
+    except TopicError as error:
+        log.error("kafka.create_topics_failed", error=str(error))
+        raise typer.Exit(code=1) from error
+    for result in results:
+        log.info("kafka.topic_ready", topic=result.name, action=result.action)
+
+
+@kafka_app.command("list-topics")
+def kafka_list_topics() -> None:
+    """Print the partitions and retention of every topic on the broker."""
+    from cascade.common.config import get_settings
+    from cascade.events.topics import TopicError, list_topics
+
+    try:
+        states = list_topics(get_settings())
+    except TopicError as error:
+        typer.echo(f"Cannot list topics: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    width = max([len("TOPIC"), *(len(name) for name in states)])
+    typer.echo(f"{'TOPIC':<{width}}  PARTITIONS  RETENTION_MS")
+    for state in states.values():
+        typer.echo(f"{state.name:<{width}}  {state.partitions:<10}  {state.retention_ms}")
+
+
+@check_app.command("core")
+def check_core(
+    no_docker: bool = typer.Option(
+        False,
+        "--no-docker",
+        help="Skip the check that asks docker compose, for use inside a container.",
+    ),
+) -> None:
+    """Prove that the core services work; exits 1 if any check fails."""
+    from cascade.common.config import get_settings
+    from cascade.common.health import core_checks, format_results, run_checks
+
+    results = run_checks(core_checks(include_docker=not no_docker), get_settings())
+    typer.echo(format_results(results))
+    if not all(result.ok for result in results):
+        raise typer.Exit(code=1)

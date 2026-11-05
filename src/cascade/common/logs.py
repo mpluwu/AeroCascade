@@ -76,7 +76,7 @@ def _is_sensitive(key: object) -> bool:
     return any(part in normalized for part in _SENSITIVE_KEY_PARTS)
 
 
-def _scrubbed(text: str) -> str:
+def scrub_text(text: str) -> str:
     """Mask secrets that a string carries inside itself, such as a connection string or message."""
     text = _NAMED_SECRET.sub(rf"\g<1>{_MASK}", text)
     text = _URI_PASSWORD.sub(rf"\g<1>{_MASK}", text)
@@ -91,12 +91,12 @@ def _sanitized(value: Any) -> Any:
     become strings since ``json.dumps`` raises on a tuple key, and the line would then be lost.
     """
     if isinstance(value, str):
-        return _scrubbed(value)
+        return scrub_text(value)
     if isinstance(value, float) and not math.isfinite(value):
         return json.dumps(value)  # the same spelling json.dumps would have written, now quoted
     if isinstance(value, Mapping):
         return {
-            _scrubbed(str(k)): _MASK if _is_sensitive(k) else _sanitized(v)
+            scrub_text(str(k)): _MASK if _is_sensitive(k) else _sanitized(v)
             for k, v in value.items()
         }
     if isinstance(value, list | tuple):
@@ -116,7 +116,7 @@ def _render_other(value: object) -> str:
     This replaces structlog's fallback, which also calls a ``__structlog__`` method. Nothing in this
     project defines one, and it could return values that skip the sanitizing above.
     """
-    return _scrubbed(repr(value))
+    return scrub_text(repr(value))
 
 
 def _service_adder(service: str) -> Processor:

@@ -316,6 +316,12 @@ s3:
     mlflow_artifacts: mlflow-artifacts
     dvc: dvc
     reports: reports
+
+# `cascade check core`: a dead service must fail in seconds, so every client gets these limits.
+health:
+  client_timeout_s: 5          # connect and read limit of one client call, with client retries off
+  check_timeout_s: 30          # hard limit of one whole check, lazy imports of heavy clients included
+  redis_probe_ttl_s: 10        # the probe key expires by itself if a check dies halfway
 ```
 
 ## 7. Services and ports (host side binds to 127.0.0.1)
@@ -323,8 +329,8 @@ s3:
 |---|---|---|---|---|
 | kafka | core | apache/kafka:4.3.1 | 9092 | — |
 | kafka-init | core | app image (`cascade kafka create-topics`) | — | kafka |
-| postgres | core | postgres:16 (+ `infra/sql`) | 5432 | — |
-| redis | core | redis:7 | 6379 | — |
+| postgres | core | postgres:16.15 (+ `infra/sql`) | 5432 (`CASCADE__POSTGRES__PORT`) | — |
+| redis | core | redis:7.4.12 | 6379 | — |
 | minio, minio-init | core | bitnamilegacy/minio (pinned, frozen; chapter 01 §4) | 9000, 9001 | — |
 | mlflow | core | `infra/docker/mlflow.Dockerfile` | 5000 | postgres, minio |
 | bento | stream | `bentoml containerize` or `infra/docker/bento.Dockerfile` | 3000 | mlflow, redis |

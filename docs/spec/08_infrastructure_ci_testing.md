@@ -26,7 +26,8 @@ you pin, and set a fixed `CLUSTER_ID`):
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+      KAFKA_LOG_DIRS: /var/lib/kafka/data   # the image's default is /tmp/kraft-combined-logs
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?run make env to create .env}
     volumes: [kafka-data:/var/lib/kafka/data]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
@@ -34,13 +35,20 @@ you pin, and set a fixed `CLUSTER_ID`):
       retries: 12
 ```
 - `postgres`: mounts `infra/sql/` into `/docker-entrypoint-initdb.d/` (creates `mlflow`,
-  `airflow`, `cascade` DBs and the cascade schema) plus a read-only Grafana user.
-- `minio-init`: creates buckets `mlflow-artifacts`, `dvc`, `reports`.
-- `mlflow`: `mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri
-  postgresql+psycopg2://...@postgres:5432/mlflow --artifacts-destination s3://mlflow-artifacts`
-  with `MLFLOW_S3_ENDPOINT_URL=http://minio:9000`. MLflow 3.x may need extra server security
-  options (e.g. allowed hosts) for container hostnames: check the installed version's
-  `mlflow server --help`.
+  `airflow`, `cascade` DBs and the cascade schema) plus a read-only Grafana user. The healthcheck is
+  `pg_isready -h 127.0.0.1`: init scripts run on a temporary server on the unix socket only, so
+  without `-h` it reports ready too early.
+- `minio-init`: creates buckets `mlflow-artifacts`, `dvc`, `reports` with
+  `mc --config-dir /tmp/.mc mb --ignore-existing ...`. Credentials come from `MC_HOST_local`, because
+  `mc alias set` would show the password on a command line.
+- `mlflow`: `mlflow server --host 0.0.0.0 --port 5000 --workers 2 --artifacts-destination
+  s3://mlflow-artifacts --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000` with
+  `MLFLOW_S3_ENDPOINT_URL=http://minio:9000`. The backend URI holds a password, so it goes through
+  `MLFLOW_BACKEND_STORE_URI` and never an argument. `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` drops
+  a job runner Cascade does not use (see §5).
+- `make up-core` does not hand everything to `up --wait`, which misjudges a one-shot job with no
+  dependents in both directions (project notes). `--wait` gets the long-running services, and
+  `docker compose wait` reports each init job's real exit code.
 
 ## 2. Images
 | Dockerfile | Base | Contents | Used by |
@@ -66,6 +74,7 @@ MLFLOW_TRACKING_URI=http://localhost:5000
 MLFLOW_S3_ENDPOINT_URL=http://localhost:9000
 KAFKA_CLUSTER_ID=generate-once-and-keep
 CASCADE__KAFKA__BOOTSTRAP_SERVERS=localhost:9092
+CASCADE__POSTGRES__PORT=5432
 CASCADE__SCORER__BENTO_URL=http://localhost:3000
 CASCADE__HTTP__USER_AGENT=cascade-mlops-course-project/0.1
 CASCADE_API_KEY=change-me
@@ -75,6 +84,11 @@ GRAFANA_ADMIN_PASSWORD=change-me
 ```
 Inside compose, services override hostnames (`kafka:19092`, `http://bento:3000`,
 `http://minio:9000`, `http://mlflow:5000`).
+
+`make env` runs `scripts/init_env.py`, which creates `.env` from this template with a random value
+for every placeholder, ties `AWS_*` to `MINIO_ROOT_*`, and never overwrites an existing file.
+`CASCADE__POSTGRES__PORT` is also what compose publishes on the host, so a machine with another
+Postgres on 5432 changes one line. Containers always use `postgres:5432`.
 
 `cascade.common.config.Settings` resolves each key from these sources, highest first:
 1. keyword arguments (tests);
@@ -96,30 +110,40 @@ the project root, the parent of `configs/`). Unit tests set `CASCADE_ENV_FILE` t
 never read a developer's `.env`.
 
 ## 4. Makefile targets (wrap `cascade` CLI and compose)
-`setup, lint, fmt, typecheck, test, test-integration, smoke, up-core, up-stream, up-observe,
+`setup, env, lint, fmt, typecheck, test, test-integration, smoke, up-core, up-stream, up-observe,
 up-airflow, up-tools, up-all, down, ps, logs SERVICE=, check-core, kafka-topics, data-sample,
 data-full, data-report, events, features, stats, train, tune, evaluate, ablations, promote
 VERSION=, rollback, replay START= END= SPEED=, replay-stop, monitor, load-test, demo-days,
 demo-skeleton, demo, report-assets, dvc-repro, dvc-push, clean-reports`.
 
 CLI groups behind them (Typer): `cascade ref | ingest | normalize | validate | kafka | events |
-features | train | evaluate | registry | replay | stream | live | monitor | report | demo`
-(e.g. `cascade train retrain --cutoff ...`, `cascade registry gate --challenger 7`).
+features | train | evaluate | registry | replay | stream | live | monitor | report | demo | check`
+(e.g. `cascade train retrain --cutoff ...`, `cascade registry gate --challenger 7`,
+`cascade check core [--no-docker]`).
 
-## 5. Resource sizing (approximate; measure and update)
+## 5. Resource sizing (core measured, the others approximate; measure and update)
 | Profile set | Containers | RAM |
 |---|---|---|
-| core | kafka, postgres, redis, minio, mlflow | ~2.5 GB |
+| core | kafka, postgres, redis, minio, mlflow | about 1.1 GiB at idle (measured below) |
 | + stream | bento, processor, scorer, label-sink, monitor, dashboard | +1.5–2 GB |
 | + observe | prometheus, grafana, alertmanager, kafka-exporter | +0.6 GB |
 | + airflow | airflow standalone | +1.5–2 GB (Airflow asks for ≥ 4 GB on its own docs; keep it optional) |
+Core, measured 2026-11-05 with `docker stats --no-stream`, highest of 6 samples over 60 s on an idle
+stack with no data loaded (Kafka and Postgres will grow with replay data):
+kafka 403 MiB, mlflow 610 MiB, minio 69 MiB, postgres 34 MiB, redis 4 MiB; 1.1 GiB in total. MLflow
+runs 2 uvicorn workers with its job runner off. With the job runner on it used 2.13 GiB, since
+`--workers` does not limit that part. Kafka uses about 30% of one core at idle (mean of the samples,
+peaks over 100%), mostly because its healthcheck starts a JVM every 10 s. Images: `cascade-mlflow`
+1.41 GB, `cascade-app:stream` 1.01 GB, `apache/kafka` 686 MB, `postgres` 642 MB, `minio` 399 MB,
+`redis` 170 MB.
+
 Training on the full window runs on the host/WSL venv, not in a container. Expected peak ≈ 6–8 GB
 with float32 and horizon sampling; reduce `training.max_rows` if needed.
 
 ## 6. CI (GitHub Actions)
 - `ci.yml` on push and PR: checkout → setup uv (cache) → `make lint` → `make typecheck` →
   `make test` (coverage report; ≥ 70% on `common/ events/ features/ rotation/`) → `make smoke`.
-- `integration.yml` (manual dispatch and nightly, optional): `docker compose --profile core up -d`
+- `integration.yml` (manual dispatch and nightly, optional): `make up-core`
   → `make test-integration` → logs on failure.
 - `images.yml` (P2): build images on `main`; push to GHCR with `GITHUB_TOKEN`.
 - Pre-commit: ruff, ruff-format, end-of-file-fixer, check-yaml, check-added-large-files (500 KB).

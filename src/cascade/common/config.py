@@ -393,6 +393,14 @@ class S3Settings(_Section):
     secret_access_key: SecretStr | None = _secret_field()
 
 
+class HealthSettings(_Section):
+    """Time limits of ``cascade check core``: a dead service must fail in seconds, not minutes."""
+
+    client_timeout_s: int = Field(gt=0)
+    check_timeout_s: int = Field(gt=0)
+    redis_probe_ttl_s: int = Field(gt=0)
+
+
 @dataclass(frozen=True)
 class _SourcePaths:
     """The files one settings load reads, and the root that relative data paths anchor to."""
@@ -558,6 +566,7 @@ class Settings(BaseSettings):
     redis: RedisSettings
     mlflow: MlflowSettings
     s3: S3Settings
+    health: HealthSettings
 
     _root: Path = PrivateAttr()
 
@@ -627,6 +636,7 @@ class Settings(BaseSettings):
                 "redis": True,
                 "mlflow": True,
                 "s3": True,
+                "health": True,
             },
         )
 

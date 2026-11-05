@@ -22,6 +22,39 @@ make         # lists every target and which task delivers the ones that are stil
 
 The CLI is installed into the venv: `uv run --locked --all-extras cascade --help`.
 
+### Running the core services
+
+Needs Docker with Compose v2.
+
+```bash
+make up-core      # creates .env if absent, builds, starts, waits; exits 0 only if the stack is really up
+make check-core   # proves each service works, including an MLflow artifact round trip through MinIO
+make ps           # shows the services, including the finished init jobs
+make logs SERVICE=kafka
+make down         # stops and removes the containers; volumes stay, so data is kept
+```
+
+`make up-core` generates `.env` on first use (`make env` does only that step). It holds a random
+value for every secret, is git-ignored, has mode 600, and is never overwritten. Volumes stay tied to
+the credentials they were created with, so keep the file: if you delete it, also delete the volumes
+with `docker compose --profile core down -v`, which erases all local Postgres, Kafka, Redis and MinIO
+data. To see or change a value, open the file; no command prints it.
+
+| Service | Address (localhost only) | Notes |
+|---|---|---|
+| Kafka | `localhost:9092` | containers use `kafka:19092`; `make kafka-topics` applies the config's topics |
+| Postgres | `localhost:5432` | databases `cascade`, `mlflow`, `airflow`; read-only user for dashboards |
+| Redis | `localhost:6379` | Feast online store |
+| MinIO | `localhost:9000`, console `localhost:9001` | buckets `mlflow-artifacts`, `dvc`, `reports` |
+| MLflow | `http://localhost:5000` | Postgres backend, artifacts on MinIO |
+
+If something on your machine already holds port 5432, such as a native Postgres on Windows (Docker
+Desktop publishes through the Windows host), set `CASCADE__POSTGRES__PORT` in `.env`. Compose and the
+host-side tools both read that one variable.
+
+`make test-integration` runs the real checks against the running stack. `make test` never needs
+docker.
+
 ## Configuration
 
 Every setting lives in [`configs/default.yaml`](configs/default.yaml). Override one key with
