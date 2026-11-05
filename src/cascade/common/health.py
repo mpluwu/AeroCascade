@@ -12,9 +12,12 @@ Three rules shape the code, because the moment this runs is when something is al
 * **One failure never hides another.** ``run_checks`` catches whatever a check raises, so one dead
   service still leaves a full table saying what else is broken.
 * **A dead service fails in seconds.** Client libraries retry for minutes by default: MLflow's HTTP
-  client backs off over 7 retries and redis-py also retries. So retries are switched off and every
-  client gets ``health.client_timeout_s``. Each check also runs under ``health.check_timeout_s`` in
-  a daemon thread, as a limit that holds even if a library ignores its timeout.
+  client backs off over 7 retries and redis-py also retries. So retries are switched off, and the
+  Docker, Kafka, Redis, S3 and MLflow clients get ``health.client_timeout_s``. Postgres is the
+  exception: it connects under ``postgres.connect_timeout_s`` and its queries have no limit of their
+  own. Each check also runs under ``health.check_timeout_s`` in a daemon thread, which is what cuts
+  a Postgres server that accepts the connection and then hangs, and which holds even if a library
+  ignores its timeout.
 * **No detail carries a secret.** Client errors can quote connection strings, so every detail passes
   through one scrubber before it reaches the caller, no matter which check wrote it.
 
@@ -64,6 +67,7 @@ _DETAIL_MAX_CHARS = 400  # MLflow and boto3 errors can run for pages; the table 
 _MASK = "***"
 _REDIS_PROBE_KEY = "cascade:healthcheck"
 _ARTIFACT_PATH = "healthcheck/probe.txt"
+_ONE_OFF_LABEL = "com.docker.compose.oneoff=true"
 
 
 @dataclass(frozen=True)
@@ -95,23 +99,41 @@ def parse_compose_ps(output: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
+def _is_one_off(row: Mapping[str, Any]) -> bool:
+    """Tell a container from ``docker compose run`` apart from the service's real one.
+
+    ``ps -a`` lists both under one service name, and a one-off says nothing about the stack. Compose
+    joins labels with commas, and a label's own value can hold commas too (``depends_on`` does), but
+    the marker is only ever a whole item, so splitting is safe.
+    """
+    return _ONE_OFF_LABEL in str(row.get("Labels", "")).lower().split(",")
+
+
 def compose_problems(rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Return what is wrong with the core services; an exited init job is fine only with code 0."""
-    by_service = {str(row.get("Service")): row for row in rows}
+    """Return what is wrong with the core services; an exited init job is fine only with code 0.
+
+    Every real container of a service is judged. Keeping one row per service would let the last one
+    in the listing decide: a later one-off could hide a dead service, and a stale failed one-off
+    could fail a healthy stack until someone removed it.
+    """
+    by_service: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        if not _is_one_off(row):
+            by_service.setdefault(str(row.get("Service")), []).append(row)
     problems: list[str] = []
     for service in LONG_RUNNING_SERVICES:
-        row = by_service.get(service)
-        if row is None:
+        if service not in by_service:
             problems.append(f"{service}: missing")
-        elif row.get("State") != "running" or row.get("Health") != "healthy":
-            state = f"{row.get('State')}/{row.get('Health') or 'no health'}"
-            problems.append(f"{service}: {state}")
+        for row in by_service.get(service, []):
+            if row.get("State") != "running" or row.get("Health") != "healthy":
+                state = f"{row.get('State')}/{row.get('Health') or 'no health'}"
+                problems.append(f"{service}: {state}")
     for job in INIT_JOBS:
-        row = by_service.get(job)
-        if row is None:
+        if job not in by_service:
             problems.append(f"{job}: missing")
-        elif row.get("State") != "exited" or row.get("ExitCode") != 0:
-            problems.append(f"{job}: {row.get('State')} with exit code {row.get('ExitCode')}")
+        for row in by_service.get(job, []):
+            if row.get("State") != "exited" or row.get("ExitCode") != 0:
+                problems.append(f"{job}: {row.get('State')} with exit code {row.get('ExitCode')}")
     return problems
 
 

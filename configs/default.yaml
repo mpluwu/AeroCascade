@@ -186,8 +186,10 @@ s3:
     dvc: dvc
     reports: reports
 
-# `cascade check core`: a dead service must fail in seconds, so every client gets these limits.
+# `cascade check core`: a dead service must fail in seconds.
 health:
-  client_timeout_s: 5          # connect and read limit of one client call, with client retries off
-  check_timeout_s: 30          # hard limit of one whole check, lazy imports of heavy clients included
+  client_timeout_s: 5          # connect and read limit of one client call, with client retries off;
+                               # Postgres instead connects under postgres.connect_timeout_s
+  check_timeout_s: 30          # hard limit of one whole check, lazy imports of heavy clients included;
+                               # the only limit on a Postgres query that hangs
   redis_probe_ttl_s: 10        # the probe key expires by itself if a check dies halfway

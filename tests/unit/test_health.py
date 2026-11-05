@@ -254,6 +254,64 @@ def test_compose_problems_rejects_each_bad_state(rows: list[dict[str, Any]], exp
     assert compose_problems(rows) == [expected]
 
 
+def one_off(service: str, **changes: Any) -> dict[str, Any]:
+    """Build a row as ``docker compose run`` leaves it, with labels the way compose joins them."""
+    labels = (
+        "com.docker.compose.depends_on=minio:service_healthy:false,postgres:service_healthy:false,"
+        "com.docker.compose.oneoff=True,com.docker.compose.project=cascade"
+    )
+    return {
+        "Service": service,
+        "Name": f"cascade-{service}-run-1a2b3c",
+        "Labels": labels,
+        "State": "running",
+        "Health": "healthy",
+        "ExitCode": 0,
+        **changes,
+    }
+
+
+def real_labels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give rows the labels a real service container has, as compose prints them."""
+    return [{**row, "Labels": "com.docker.compose.oneoff=False"} for row in rows]
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_a_healthy_one_off_cannot_hide_a_dead_service(position: str) -> None:
+    rows = real_labels(replaced("kafka", State="exited", Health=""))
+    extra = one_off("kafka")
+    listed = [extra, *rows] if position == "before" else [*rows, extra]
+    assert compose_problems(listed) == ["kafka: exited/no health"]
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_a_later_good_one_off_cannot_hide_a_failed_init_job(position: str) -> None:
+    rows = real_labels(replaced("kafka-init", ExitCode=1))
+    extra = one_off("kafka-init", State="exited", Health="", ExitCode=0)
+    listed = [extra, *rows] if position == "before" else [*rows, extra]
+    assert compose_problems(listed) == ["kafka-init: exited with exit code 1"]
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_a_stale_failed_one_off_cannot_fail_a_healthy_stack(position: str) -> None:
+    # For example "compose run kafka-init" while the broker was down.
+    rows = real_labels(HEALTHY_ROWS)
+    extra = one_off("kafka-init", State="exited", Health="", ExitCode=137)
+    listed = [extra, *rows] if position == "before" else [*rows, extra]
+    assert compose_problems(listed) == []
+
+
+def test_a_one_off_is_not_counted_as_the_service() -> None:
+    rows = [row for row in real_labels(HEALTHY_ROWS) if row["Service"] != "redis"]
+    assert compose_problems([*rows, one_off("redis")]) == ["redis: missing"]
+
+
+def test_every_real_container_of_a_service_is_judged() -> None:
+    # A scaled service with one dead replica must not pass because the last row looks fine.
+    down = {"Service": "redis", "State": "exited", "Health": "", "ExitCode": 1}
+    assert compose_problems([down, *HEALTHY_ROWS]) == ["redis: exited/no health"]
+
+
 def test_compose_problems_reports_every_missing_service() -> None:
     assert compose_problems([]) == [
         *[f"{name}: missing" for name in health.LONG_RUNNING_SERVICES],
