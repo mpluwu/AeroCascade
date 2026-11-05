@@ -212,6 +212,14 @@ def test_invalid_value_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         load_settings()
 
 
+def test_log_depth_limit_must_leave_room_for_the_line_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CASCADE__PROJECT__LOG_MAX_DEPTH", "0")
+    with pytest.raises(ValidationError):
+        load_settings()
+
+
 # --- Typos fail loudly, unrelated variables do not ------------------------------------------------
 
 

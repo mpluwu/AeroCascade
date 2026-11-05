@@ -29,6 +29,10 @@ Masking is the last line of defense, not a license to log secrets. It recognizes
 what stands next to it, so ``log.info("login %s", password)`` cannot be caught. It also prefers to
 hide too much: in ``password=a&x=1`` the ``&x=1`` goes too, because libpq does not quote ``&`` and
 stopping there would print the end of a password.
+
+A log call never raises into the code that made it. Standard logging contains its own formatting
+failures, but structlog's processors run inside the caller, so a value that cannot be rendered here
+would turn a log line into a crash in business code.
 """
 
 from __future__ import annotations
@@ -40,12 +44,14 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, TextIO
 
 import structlog
 from structlog.types import EventDict, Processor, WrappedLogger
 
 from cascade.common.config import get_settings
+from cascade.common.timeutils import to_iso_utc
 
 # MLflow reads both variables while it is being imported, so they have to be set before that, and
 # every module of ours that may import MLflow has imported this one first. The first keeps MLflow
@@ -67,6 +73,8 @@ _SENSITIVE_KEY_PARTS = (
     "authorization",
 )
 _MASK = "***"
+_CYCLE_MARKER = "<cycle>"
+_TOO_DEEP_MARKER = "<too deep>"
 
 # Built from the key list so the two cannot drift apart. The name is matched from any position, so
 # POSTGRES_PASSWORD is covered, and a value ends only at whitespace (see the module docstring). A
@@ -102,31 +110,93 @@ def scrub_text(text: str) -> str:
     return _BEARER_TOKEN.sub(rf"\g<1>{_MASK}", text)
 
 
-def _sanitized(value: Any) -> Any:
+def _plain_value(value: Any) -> Any:
+    """Turn NumPy scalars and datetimes into what JSON can hold, so a number stays a number.
+
+    NumPy is looked up rather than imported, because an image with only the base dependencies has
+    none, and a value cannot be a NumPy scalar unless something has already imported it. Only
+    numbers and booleans convert: ``.item()`` on a nanosecond ``datetime64`` gives a bare integer.
+    An aware datetime becomes the project's one canonical UTC text. A naive one has no instant to
+    convert, so it is printed as it is rather than made to look like UTC.
+    """
+    numpy = sys.modules.get("numpy")
+    if numpy is not None and isinstance(value, numpy.number | numpy.bool_):
+        return value.item()
+    if isinstance(value, datetime):
+        is_aware = value.tzinfo is not None and value.utcoffset() is not None
+        return to_iso_utc(value) if is_aware else value.isoformat()
+    return value
+
+
+def _sanitized(value: Any, max_depth: int, parents: tuple[int, ...] = ()) -> Any:
     """Make one value safe to print and valid to encode, at any depth.
 
     It descends into everything ``json.dumps`` would descend into, because a headers dict can sit
     under an innocent key and a NaN inside a list breaks the line just as one at the top does. Keys
     become strings since ``json.dumps`` raises on a tuple key, and the line would then be lost.
+
+    ``parents`` holds the containers on the path down to this value, so only a real cycle gets the
+    marker: one dict logged under two names is not a cycle and prints twice. ``max_depth`` stops a
+    very deep value, which would otherwise end in a ``RecursionError``.
     """
     if isinstance(value, str):
         return scrub_text(value)
+    value = _plain_value(value)
     if isinstance(value, float) and not math.isfinite(value):
         return json.dumps(value)  # the same spelling json.dumps would have written, now quoted
+    if not isinstance(value, Mapping | list | tuple):
+        return value
+    if id(value) in parents:
+        return _CYCLE_MARKER
+    if len(parents) >= max_depth:
+        return _TOO_DEEP_MARKER
+    path = (*parents, id(value))
     if isinstance(value, Mapping):
         return {
-            scrub_text(str(k)): _MASK if _is_sensitive(k) else _sanitized(v)
+            scrub_text(str(k)): _MASK if _is_sensitive(k) else _sanitized(v, max_depth, path)
             for k, v in value.items()
         }
-    if isinstance(value, list | tuple):
-        return [_sanitized(item) for item in value]
-    return value
+    return [_sanitized(item, max_depth, path) for item in value]
 
 
-def _sanitize_event(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
-    """Apply ``_sanitized`` to a whole line, as the last step before it leaves the pipeline."""
-    sanitized: EventDict = _sanitized(event_dict)
-    return sanitized
+def _event_sanitizer(max_depth: int) -> Processor:
+    """Build the last step of the pipeline, which applies ``_sanitized`` to a whole line.
+
+    If a value still cannot be rendered, for example a key whose ``__str__`` raises, the line keeps
+    its plain text fields and says what went wrong. Losing fields beats raising into the caller.
+    """
+
+    def sanitize_event(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
+        try:
+            sanitized: EventDict = _sanitized(event_dict, max_depth)
+        except Exception as error:
+            safe: EventDict = {
+                key: scrub_text(value)
+                for key, value in event_dict.items()
+                if isinstance(key, str) and isinstance(value, str) and not _is_sensitive(key)
+            }
+            safe["log_error"] = f"could not render this line: {type(error).__name__}"
+            return safe
+        return sanitized
+
+    return sanitize_event
+
+
+_format_args = structlog.stdlib.PositionalArgumentsFormatter()
+
+
+def _format_positional_args(logger: WrappedLogger, method: str, event_dict: EventDict) -> EventDict:
+    """Interpolate ``log.info("rows %d", n)``, the same as a stdlib logger would.
+
+    Without this the line keeps the literal format string, so event names stop being searchable and
+    the two kinds of line disagree. A mismatch such as ``log.info("rows %d", "x")`` must not raise
+    here, and it leaves the format string and its ``positional_args`` on the line to show the bug.
+    """
+    try:
+        formatted: EventDict = _format_args(logger, method, event_dict)
+    except Exception:
+        return event_dict
+    return formatted
 
 
 def _render_other(value: object) -> str:
@@ -181,6 +251,7 @@ def configure_logging(
     ``level`` defaults to ``project.log_level``. Bind ``sim_run_id``, ``event_id`` or ``flight_id``
     with ``structlog.contextvars.bind_contextvars``.
     """
+    project = get_settings().project
     # Shared by structlog's own lines and by records that arrive from the standard logging module.
     shared: list[Processor] = [
         structlog.contextvars.merge_contextvars,
@@ -188,10 +259,11 @@ def configure_logging(
         structlog.stdlib.add_logger_name,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         _service_adder(service),
+        _format_positional_args,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
-        # Last, so rendered tracebacks and stack text pass through it as well.
-        _sanitize_event,
+        # Last, so interpolated arguments, rendered tracebacks and stack text pass through it too.
+        _event_sanitizer(project.log_max_depth),
     ]
     # No logger caching: a module-level logger used once before this call would otherwise keep the
     # old pipeline for the life of the process. Logging is not on a hot path, so the cost is fine.
@@ -220,7 +292,7 @@ def configure_logging(
     )
     root = logging.getLogger()
     root.handlers[:] = [handler]
-    root.setLevel(level if level is not None else get_settings().project.log_level)
+    root.setLevel(level if level is not None else project.log_level)
     _take_over_library_loggers()
     logging.captureWarnings(True)
 

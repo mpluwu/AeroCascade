@@ -132,6 +132,7 @@ class ProjectSettings(_Section):
     data_dir: Path
     reports_dir: Path
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+    log_max_depth: int = Field(gt=0)
 
 
 class ScopeSettings(_Section):
@@ -628,7 +629,7 @@ class Settings(BaseSettings):
         return self.model_dump(
             mode="json",
             exclude={
-                "project": {"data_dir", "reports_dir", "log_level"},
+                "project": {"data_dir", "reports_dir", "log_level", "log_max_depth"},
                 "kafka": {"bootstrap_servers"},
                 "scorer": {"bento_url"},
                 "http": {"cache_dir"},

@@ -12,16 +12,18 @@ import threading
 import time
 import warnings
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, NoReturn
 from urllib.parse import quote
 
 import numpy as np
+import pandas as pd
 import pytest
 import structlog
 from hypothesis import given
 from hypothesis import strategies as st
 
-from cascade.common.config import PostgresSettings
+from cascade.common.config import PostgresSettings, get_settings
 from cascade.common.db import build_conninfo
 from cascade.common.logs import configure_logging, get_logger
 from cascade.common.timeutils import parse_utc
@@ -353,6 +355,8 @@ def test_ordinary_text_is_left_alone(text: str, stream: io.StringIO) -> None:
         (float("-inf"), "-Infinity"),
         (np.float64("nan"), "NaN"),
         (np.float64("inf"), "Infinity"),
+        (np.float32("nan"), "NaN"),
+        (np.float32("-inf"), "-Infinity"),
     ],
 )
 def test_non_finite_floats_stay_valid_json_at_every_depth(
@@ -389,11 +393,185 @@ def test_finite_numbers_keep_their_type(stream: io.StringIO) -> None:
     assert (line["ratio"], line["count"], line["flag"], line["nothing"]) == (0.25, 3, True, None)
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(6), 6),
+        (np.int32(6), 6),
+        (np.uint8(6), 6),
+        (np.float32(0.5), 0.5),
+        (np.float64(0.5), 0.5),
+        (np.True_, True),
+    ],
+)
+def test_numpy_scalars_stay_numbers_at_every_depth(
+    value: Any, expected: Any, stream: io.StringIO
+) -> None:
+    # df["x"].sum() logged as a count must stay searchable as a number, not "np.int64(6)".
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("x").info("metric", top=value, nested={"inner": [value]})
+    [line] = lines(stream)
+    assert line["top"] == expected
+    assert type(line["top"]) is type(expected)
+    assert line["nested"] == {"inner": [expected]}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        datetime(2026, 7, 5, 12, 0, tzinfo=UTC),
+        datetime(2026, 7, 5, 5, 0, tzinfo=timezone(timedelta(hours=-7))),
+        pd.Timestamp("2026-07-05 12:00:00", tz="UTC"),
+    ],
+)
+def test_aware_datetimes_use_the_canonical_utc_text(value: datetime, stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("x").info("when", at=value, nested=[value])
+    [line] = lines(stream)
+    assert line["at"] == "2026-07-05T12:00:00.000000Z"
+    assert line["nested"] == ["2026-07-05T12:00:00.000000Z"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (datetime(2026, 7, 5, 12, 0), "2026-07-05T12:00:00"),
+        (pd.Timestamp("2026-07-05 12:00:00"), "2026-07-05T12:00:00"),
+        (pd.NaT, "NaT"),
+    ],
+)
+def test_naive_datetimes_are_not_made_to_look_like_utc(
+    value: datetime, expected: str, stream: io.StringIO
+) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("x").info("when", at=value)
+    assert lines(stream)[0]["at"] == expected
+
+
 def test_keys_json_cannot_encode_do_not_lose_the_line(stream: io.StringIO) -> None:
     # json.dumps raises on a tuple key, and logging would then drop the line and print to stderr.
     configure_logging("svc", level="INFO", stream=stream)
     get_logger("x").info("grouped", counts={("SFO", "ORD"): 3, 120: 1})
     assert lines(stream)[0]["counts"] == {"('SFO', 'ORD')": 3, "120": 1}
+
+
+# --- A log call never raises into its caller ------------------------------------------------------
+
+
+def nested_list(depth: int) -> list[Any]:
+    """Build a list nested ``depth`` levels deep."""
+    value: list[Any] = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_cyclic_dict_is_logged_with_a_marker(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    cyclic: dict[str, Any] = {"n": 1}
+    cyclic["self"] = cyclic
+    get_logger("x").info("state", value=cyclic)
+    assert lines(stream)[0]["value"] == {"n": 1, "self": "<cycle>"}
+
+
+def test_a_cyclic_list_is_logged_with_a_marker(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    cyclic: list[Any] = [1]
+    cyclic.append(cyclic)
+    get_logger("x").info("state", value=cyclic)
+    assert lines(stream)[0]["value"] == [1, "<cycle>"]
+
+
+def test_a_cycle_through_a_tuple_is_found(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    inner: list[Any] = []
+    pair = (inner,)
+    inner.append(pair)
+    get_logger("x").info("state", value=pair)
+    assert lines(stream)[0]["value"] == [["<cycle>"]]
+
+
+def test_the_same_object_twice_is_not_a_cycle(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    shared = {"n": 1}
+    get_logger("x").info("state", first=shared, second=shared, both=[shared, shared])
+    [line] = lines(stream)
+    assert line["first"] == line["second"] == {"n": 1}
+    assert line["both"] == [{"n": 1}, {"n": 1}]
+
+
+def test_a_value_deeper_than_python_can_recurse_is_logged(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("x").info("state", value=nested_list(5000))
+    assert "<too deep>" in stream.getvalue()
+    assert lines(stream)[0]["event"] == "state"
+
+
+def test_the_depth_limit_comes_from_the_config(
+    stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CASCADE__PROJECT__LOG_MAX_DEPTH", "3")
+    get_settings.cache_clear()
+    configure_logging("svc", level="INFO", stream=stream)
+    # The line itself is the first of the 3 levels, so a value keeps 2 levels of its own.
+    get_logger("x").info("state", kept=nested_list(1), cut=nested_list(2))
+    [line] = lines(stream)
+    assert line["kept"] == [[]]
+    assert line["cut"] == [["<too deep>"]]
+
+
+class Unprintable:
+    """A key whose text form raises, so no amount of guarding the depth would save the line."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("no text form")
+
+
+def test_an_unrenderable_value_degrades_to_a_line_instead_of_raising(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("x").info(
+        f"failed password={SECRET}", bad={Unprintable(): 1}, flight_id="F1", api_key=SECRET
+    )
+    [line] = lines(stream)
+    assert SECRET not in stream.getvalue()
+    assert line["event"] == "failed password=***"
+    assert line["flight_id"] == "F1"
+    assert line["service"] == "svc"
+    assert line["log_error"] == "could not render this line: RuntimeError"
+    assert "bad" not in line
+    assert "api_key" not in line
+
+
+# --- Positional arguments -------------------------------------------------------------------------
+
+
+def test_positional_arguments_are_interpolated_on_both_kinds_of_line(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("own").info("rows %d of %s", 3, "x")
+    logging.getLogger("foreign").info("rows %d of %s", 3, "x")
+    own, foreign = lines(stream)
+    assert own["event"] == foreign["event"] == "rows 3 of x"
+    assert "positional_args" not in own
+
+
+def test_positional_mapping_argument_is_interpolated(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("own").info("rows %(n)d", {"n": 3})
+    assert lines(stream)[0]["event"] == "rows 3"
+
+
+def test_interpolated_arguments_are_masked(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("own").info("login password=%s", SECRET)
+    assert lines(stream)[0]["event"] == "login password=***"
+
+
+def test_a_mismatched_format_string_does_not_raise(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    get_logger("own").info("rows %d", "x")
+    [line] = lines(stream)
+    assert line["event"] == "rows %d"
+    assert line["positional_args"] == ["x"]
 
 
 # --- Loggers that set up their own output ---------------------------------------------------------

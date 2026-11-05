@@ -143,6 +143,7 @@ project:
   data_dir: data
   reports_dir: reports
   log_level: INFO
+  log_max_depth: 32            # log values nested deeper print a marker; a log call must never crash
 
 scope:
   carriers: [UA]
