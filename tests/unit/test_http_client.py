@@ -358,7 +358,19 @@ def test_unusable_retry_after_falls_back_to_backoff(value: str, harness: Harness
     assert harness.sleeps == [5]
 
 
-@given(st.text(max_size=40))
+# Plain text rarely reaches the parsers, so half the examples are built from what they look for.
+retry_after_text = st.one_of(
+    st.text(max_size=40),
+    st.lists(
+        st.sampled_from(
+            [*"0123456789²٣ :,-+", "GMT", "XGMT", "Oct", "Wed", "21", "07:28:00", "2099"]
+        ),
+        max_size=12,
+    ).map("".join),
+)
+
+
+@given(retry_after_text)
 def test_no_retry_after_text_can_raise_or_give_a_negative_wait(value: str) -> None:
     response = httpx.Response(429, headers=[("Retry-After", value.encode())])
     wait = _retry_after_seconds(response)
