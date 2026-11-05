@@ -22,6 +22,7 @@ What the spec already states:
   `cascade[ingest,train,monitor]` to the Airflow image (07 §7, 08 §2).
 - Tasks call `/opt/cascade-venv/bin/cascade ...`, and DAG files contain no business logic (07 §7).
 - Operators come from `apache-airflow-providers-standard` in Airflow 3 (07 §7).
-- Every step a DAG runs has to exist as a `cascade` command (07 §7, 08 §4).
+- DAGs also use `ShortCircuitOperator` and `TriggerDagRunOperator` (07 §7), so branching and triggering
+  stay in Airflow; only the work that needs Cascade's code goes through the CLI.
 
 The rest: to be filled in when implemented.

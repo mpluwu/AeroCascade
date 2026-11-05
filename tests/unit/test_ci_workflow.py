@@ -64,6 +64,33 @@ def test_make_ci_runs_exactly_what_the_workflow_runs() -> None:
     assert dry_run("ci") == dry_run(*targets)
 
 
+def test_no_condition_can_switch_a_check_off() -> None:
+    # A step or job with `if: false` still shows a green run, and the command text is unchanged.
+    job = next(iter(workflow()["jobs"].values()))
+    assert "if" not in job
+    assert "continue-on-error" not in job
+    for step in steps():
+        if step.get("run", "").startswith("make "):
+            assert "if" not in step, step["run"]
+
+
+def test_ci_recipes_cannot_hide_a_failure() -> None:
+    # A leading "-" or "|| true" makes make ignore the failure, so `make ci` would exit 0 on red.
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    targets = [command.removeprefix("make ") for command in blocking_make_steps()]
+    found = 0
+    for target in targets:
+        block = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", makefile, re.MULTILINE)
+        assert block is not None, target
+        for line in block.group(1).splitlines():
+            found += 1
+            recipe = line.strip().lstrip("@")
+            assert not recipe.startswith("-"), line
+            assert "|| true" not in recipe and "|| :" not in recipe, line
+            assert not re.search(r";\s*(true|:)\s*$", recipe), line
+    assert found >= len(targets)
+
+
 def test_no_workflow_step_needs_docker() -> None:
     # 08 section 7: unit tests must never need docker. The integration tests have their own workflow
     # later, so a step here that starts services would hide a unit test that depends on them.
