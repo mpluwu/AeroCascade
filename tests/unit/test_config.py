@@ -1,6 +1,7 @@
 """Settings: precedence, typo rejection, secrets and agreement with the spec's config block."""
 
 import copy
+import hashlib
 import json
 import os
 import pickle
@@ -370,6 +371,69 @@ def test_hashable_dump_changes_with_an_experiment_setting(monkeypatch: pytest.Mo
     before = load_settings().hashable_dump()
     monkeypatch.setenv("CASCADE__PREDICTION__HORIZONS_MIN", "[60]")
     assert load_settings().hashable_dump() != before
+
+
+def config_hash() -> str:
+    """Hash the settings the way T1.8 will: SHA-256 of the sorted JSON dump."""
+    dump = load_settings().hashable_dump()
+    return hashlib.sha256(json.dumps(dump, sort_keys=True).encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CASCADE__PROJECT__NAME", "other"),
+        ("CASCADE__PROJECT__LOG_MAX_DEPTH", "5"),
+        ("CASCADE__HTTP__USER_AGENT", "cascade/0.1 (+https://example.test/repo)"),
+        ("CASCADE__HTTP__TIMEOUT_S", "1"),
+        ("CASCADE__HTTP__MAX_RETRIES", "1"),
+        ("CASCADE__HTTP__BACKOFF_BASE_S", "1"),
+        ("CASCADE__HTTP__CACHE_DIR", "/elsewhere"),
+        ("CASCADE__HTTP__IEM_SLEEP_S", "9"),
+        ("CASCADE__HTTP__AWC_MIN_INTERVAL_S", "9"),
+        ("CASCADE__HTTP__NAS_POLL_S", "9"),
+        ("CASCADE__KAFKA__ADMIN_TIMEOUT_S", "99"),
+        ("CASCADE__KAFKA__REPLICATION_FACTOR", "3"),
+        ("CASCADE__DASHBOARD__REFRESH_SECONDS", "60"),
+        ("CASCADE__LIVE__METAR_POLL_S", "60"),
+        ("CASCADE__LIVE__TAF_POLL_S", "60"),
+        ("CASCADE__LIVE__STATIONS", "network"),
+        ("CASCADE__HEALTH__CLIENT_TIMEOUT_S", "99"),
+        ("CASCADE__HEALTH__CHECK_TIMEOUT_S", "99"),
+        ("CASCADE__HEALTH__REDIS_PROBE_TTL_S", "99"),
+    ],
+)
+def test_config_hash_ignores_what_cannot_change_results(
+    name: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = config_hash()
+    monkeypatch.setenv(name, value)
+    assert config_hash() == before
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CASCADE__PROJECT__SEED", "7"),
+        ("CASCADE__SCOPE__CARRIERS", '["DL"]'),
+        ("CASCADE__PREDICTION__DELAY_THRESHOLD_MIN", "30"),
+        ("CASCADE__EVENTS__METAR_LATENCY_MIN", "20"),
+        ("CASCADE__FEATURES__STATS_MIN_COUNT", "10"),
+        ("CASCADE__TRAINING__LGBM__NUM_LEAVES", "31"),
+        ("CASCADE__REGISTRY__CHAMPION_ALIAS", "other"),  # part of prediction_id
+        ("CASCADE__PROMOTION__MIN_GAIN", "0.1"),
+        ("CASCADE__MONITORING__WINDOW_HOURS", "12"),
+        ("CASCADE__REPLAY__WARMUP_HOURS", "12"),
+        ("CASCADE__SCORER__SHADOW", "false"),
+        ("CASCADE__DASHBOARD__RANKING_ALPHA", "0.5"),
+    ],
+)
+def test_config_hash_follows_what_can_change_results(
+    name: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = config_hash()
+    monkeypatch.setenv(name, value)
+    assert config_hash() != before
 
 
 # --- Immutability and paths -----------------------------------------------------------------------

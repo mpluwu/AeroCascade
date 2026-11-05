@@ -622,17 +622,28 @@ class Settings(BaseSettings):
         """Return the settings that define an experiment, for the config hash in ``sim_runs``.
 
         A config hash must say "same experiment" (golden rule 5), so it may only cover values that
-        can change results. Host names, connection sections, paths and log verbosity differ between
-        a laptop and a container running the identical experiment, so they are left out. Secrets are
-        already excluded from every dump.
+        can change results. Otherwise a planned edit such as adding the repo URL to ``user_agent``
+        would report every later run as a different experiment. Left out are:
+
+        * where things are: hosts, connection sections and paths, which differ between a laptop and
+          a container running the identical experiment;
+        * how the platform talks to other systems: HTTP etiquette, admin and health time limits,
+          replication and live polling, none of which touches a replayed result;
+        * what only a person looks at: the project name, log settings and the dashboard's refresh.
+
+        A key stays in when in doubt, such as the scorer's batching or a topic's retention: a false
+        difference can be explained, while a missed one would call two experiments the same. Secrets
+        are already excluded from every dump.
         """
         return self.model_dump(
             mode="json",
             exclude={
-                "project": {"data_dir", "reports_dir", "log_level", "log_max_depth"},
-                "kafka": {"bootstrap_servers"},
+                "project": {"name", "data_dir", "reports_dir", "log_level", "log_max_depth"},
+                "kafka": {"bootstrap_servers", "replication_factor", "admin_timeout_s"},
                 "scorer": {"bento_url"},
-                "http": {"cache_dir"},
+                "dashboard": {"refresh_seconds"},
+                "http": True,
+                "live": True,
                 "postgres": True,
                 "redis": True,
                 "mlflow": True,
