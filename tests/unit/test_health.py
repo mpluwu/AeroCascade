@@ -40,6 +40,7 @@ from cascade.common.health import (
 from cascade.events.topics import TopicState, topic_specs
 
 PASSWORD = "n0t-a-real-password-1"
+READONLY_PASSWORD = "n0t-a-real-readonly-password-3"
 SECRET_KEY = "n0t-a-real-secret-key-2"
 RUN_ID = "abc123"
 EXPERIMENT_ID = "7"
@@ -62,7 +63,7 @@ HEALTHY_ROWS: list[dict[str, Any]] = [
 def settings() -> Settings:
     """Settings holding known secrets, with short limits so a failing test stays quick."""
     return load_settings(
-        postgres={"password": PASSWORD},
+        postgres={"password": PASSWORD, "readonly_password": READONLY_PASSWORD},
         s3={"access_key_id": "not-secret", "secret_access_key": SECRET_KEY},
         health={"client_timeout_s": 1, "check_timeout_s": 2},
     )
@@ -127,6 +128,7 @@ def test_hanging_check_fails_at_the_limit_and_the_next_one_still_runs(settings: 
         f"connection failed for password={PASSWORD} on host",
         f"postgresql+psycopg2://cascade:{PASSWORD}@postgres:5432/mlflow is unreachable",
         f"the password is {PASSWORD} and nothing marks it",  # bare: only exact matching helps
+        f"the password is {READONLY_PASSWORD} and nothing marks it",
         f"signature for {SECRET_KEY} did not match",
     ],
 )
@@ -140,6 +142,7 @@ def test_no_secret_reaches_a_detail_from_a_failure_message(settings: Settings, t
     results = run_checks({"raised": leak, "result": leak_in_result}, settings)
     output = format_results(results)
     assert PASSWORD not in output
+    assert READONLY_PASSWORD not in output
     assert SECRET_KEY not in output
 
 
@@ -319,15 +322,20 @@ def test_compose_problems_reports_every_missing_service() -> None:
     ]
 
 
-def fake_docker(monkeypatch: pytest.MonkeyPatch, returncode: int, out: str, err: str = "") -> None:
-    """Make ``subprocess.run`` answer as the docker CLI would."""
+def fake_docker(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, out: str, err: str = ""
+) -> dict[str, Any]:
+    """Make ``subprocess.run`` answer as the docker CLI would; return the keywords it was given."""
+    seen: dict[str, Any] = {}
 
-    def run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert command[:4] == ["docker", "compose", "--profile", "core"]
         assert command[4:] == ["ps", "-a", "--format", "json"]
+        seen.update(kwargs)
         return subprocess.CompletedProcess(command, returncode, out, err)
 
     monkeypatch.setattr(subprocess, "run", run)
+    return seen
 
 
 def test_check_docker_passes_on_a_healthy_stack(
@@ -335,6 +343,17 @@ def test_check_docker_passes_on_a_healthy_stack(
 ) -> None:
     fake_docker(monkeypatch, 0, "\n".join(json.dumps(row) for row in HEALTHY_ROWS))
     assert check_docker(settings).ok is True
+
+
+def test_check_docker_runs_from_the_project_root_within_the_limit(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    # Without cwd, make check-core fails from any other directory, which an integration test run
+    # from the repo root cannot notice. Without timeout, a hung docker CLI holds the whole check.
+    seen = fake_docker(monkeypatch, 0, "\n".join(json.dumps(row) for row in HEALTHY_ROWS))
+    check_docker(settings)
+    assert seen["cwd"] == settings.project_root
+    assert seen["timeout"] == settings.health.client_timeout_s
 
 
 def test_check_docker_reports_the_error_of_the_cli(
@@ -403,6 +422,8 @@ class FakeConnection:
 
     def execute(self, sql: str, *_args: Any) -> FakeCursor:
         if sql.startswith("INSERT"):
+            if self.world.insert_error is not None:
+                raise self.world.insert_error
             if self.world.insert_allowed:
                 self.world.inserted = True
                 return FakeCursor([])
@@ -428,6 +449,7 @@ class FakePostgres:
         self.tables = list(health.CASCADE_TABLES)
         self.time_zone = "UTC"
         self.insert_allowed = False
+        self.insert_error: psycopg.Error | None = None
         self.inserted = False
         self.mlflow_error: str | None = 'permission denied for database "mlflow"'
 
@@ -473,6 +495,25 @@ def test_check_postgres_fails_if_the_readonly_user_can_reach_mlflow(
     result = health.check_postgres(settings)
     assert result.ok is False
     assert "could connect to mlflow" in result.detail
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        psycopg.errors.UndefinedTable("relation cascade.sim_runs does not exist"),
+        psycopg.OperationalError("server closed the connection unexpectedly"),
+    ],
+)
+def test_only_a_permission_error_counts_as_insert_being_refused(
+    postgres: FakePostgres, settings: Settings, error: psycopg.Error
+) -> None:
+    # Any other error means the INSERT never reached the permission system, so it proves nothing
+    # about the role. The check must not then report "INSERT refused".
+    postgres.insert_error = error
+    result = run_checks({"postgres": health.check_postgres}, settings)[0]
+    assert result.ok is False
+    assert "INSERT refused" not in result.detail
+    assert type(error).__name__ in result.detail
 
 
 def test_only_a_permission_error_counts_as_mlflow_being_refused(
@@ -532,6 +573,15 @@ def test_check_minio_does_not_call_a_refused_login_a_missing_bucket(
     monkeypatch.setattr(health, "_s3_client", lambda _settings: FakeBuckets(set(), forbidden=True))
     with pytest.raises(ClientError):
         health.check_minio(settings)
+
+
+def test_s3_client_makes_one_attempt_within_the_client_limit(settings: Settings) -> None:
+    # A closed port fails within the check's limit with or without these, so only the client's own
+    # configuration can show them. boto3's default retries would double the time a dead S3 takes.
+    config = health._s3_client(settings).meta.config
+    assert config.retries["total_max_attempts"] == 1
+    assert config.connect_timeout == settings.health.client_timeout_s
+    assert config.read_timeout == settings.health.client_timeout_s
 
 
 def test_s3_client_refuses_to_start_without_credentials() -> None:
