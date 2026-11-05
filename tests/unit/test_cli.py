@@ -1,6 +1,7 @@
 """CLI contract: every command group exists and documents the task that delivers it."""
 
 import re
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -76,6 +77,24 @@ def test_check_core_documents_the_no_docker_flag() -> None:
     assert "--no-docker" in _help_text("check", "core")
 
 
+@pytest.mark.parametrize(("args", "expected"), [([], True), (["--no-docker"], False)])
+def test_no_docker_flag_reaches_the_checks(
+    args: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the flag dead, every in-container check would fail on the missing docker CLI.
+    seen: list[bool] = []
+
+    def core_checks(*, include_docker: bool = True) -> dict[str, Any]:
+        seen.append(include_docker)
+        return {}
+
+    monkeypatch.setattr("cascade.common.health.core_checks", core_checks)
+    monkeypatch.setattr("cascade.common.logs.configure_logging", lambda *_a, **_k: None)
+    result = runner.invoke(app, ["check", "core", *args])
+    assert result.exit_code == 0, result.output
+    assert seen == [expected]
+
+
 def test_kafka_commands_exit_non_zero_when_the_broker_is_unreachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -87,6 +106,14 @@ def test_kafka_commands_exit_non_zero_when_the_broker_is_unreachable(
         "CASCADE__KAFKA__BOOTSTRAP_SERVERS": "127.0.0.1:1",
         "CASCADE__KAFKA__ADMIN_TIMEOUT_S": "1",
     }
-    for command in ("create-topics", "list-topics"):
+    for command, message in (
+        ("create-topics", "kafka.create_topics_failed"),
+        ("list-topics", "Cannot list topics"),
+    ):
         result = runner.invoke(app, ["kafka", command], env=environment)
         assert result.exit_code == 1, result.output
+        # CliRunner reports exit code 1 for an uncaught exception as well, so the code alone would
+        # pass a raw traceback as a clean failure. A handled one ends in SystemExit.
+        assert isinstance(result.exception, SystemExit), repr(result.exception)
+        assert message in result.output
+        assert "Traceback" not in result.output
