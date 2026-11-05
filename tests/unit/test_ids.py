@@ -10,6 +10,7 @@ import sys
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 import pytest
 from hypothesis import given
@@ -116,6 +117,100 @@ def test_flight_number_as_int_or_str_gives_the_same_id() -> None:
     assert flight_id("2026-07-05", "UA", 123, "SFO", "ORD", "0100") == flight_id(
         "2026-07-05", "UA", "123", "SFO", "ORD", "0100"
     )
+
+
+@pytest.mark.parametrize("number", ["0123", "00123", np.int64(123), np.int32(123), np.uint16(123)])
+def test_every_spelling_of_a_flight_number_gives_one_id(number: object) -> None:
+    # A numpy integer is what a pandas row holds, so it has to work the same as an int.
+    assert flight_id("2026-07-05", "UA", number, "SFO", "ORD", "0905") == (
+        "2026-07-05_UA_123_SFO_ORD_0905"
+    )
+
+
+def test_flight_number_zero_is_a_number() -> None:
+    assert flight_id("2026-07-05", "UA", "000", "SFO", "ORD", "0100") == (
+        "2026-07-05_UA_0_SFO_ORD_0100"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        123.0,
+        np.float64(123.0),
+        np.float32(123.0),
+        float("nan"),
+        "123.0",
+        "1e3",
+        "12a",
+        "",
+        " 123",
+        "123\n",
+        "-123",
+        "+123",
+        "١٢٣",
+        -123,
+        True,
+        np.True_,
+        None,
+        pd.NA,
+    ],
+)
+def test_flight_number_rejects_floats_text_and_missing_values(bad: object) -> None:
+    with pytest.raises(ValueError, match="flight_number"):
+        flight_id("2026-07-05", "UA", bad, "SFO", "ORD", "0100")
+
+
+def test_a_pandas_column_with_a_missing_value_is_refused() -> None:
+    # The real way this goes wrong: one NaN turns the whole column into floats.
+    column = pd.Series([123, None])
+    with pytest.raises(ValueError, match="flight_number"):
+        flight_id("2026-07-05", "UA", column.iloc[0], "SFO", "ORD", "0100")
+
+
+def test_flight_number_from_an_integer_pandas_column_works() -> None:
+    assert flight_id("2026-07-05", "UA", pd.Series([123]).iloc[0], "SFO", "ORD", "0100") == (
+        "2026-07-05_UA_123_SFO_ORD_0100"
+    )
+
+
+@pytest.mark.parametrize("field", ["carrier", "origin", "dest"])
+@pytest.mark.parametrize("bad", ["ua", "Ua", " UA", "UA ", "U A", "", "U_A", "Ü", "UA\n"])
+def test_codes_must_be_uppercase_alphanumeric(field: str, bad: str) -> None:
+    parts = {"carrier": "UA", "origin": "SFO", "dest": "ORD"}
+    parts[field] = bad
+    with pytest.raises(ValueError, match=field):
+        flight_id("2026-07-05", parts["carrier"], 1, parts["origin"], parts["dest"], "0100")
+
+
+@pytest.mark.parametrize("field", ["carrier", "origin", "dest"])
+@pytest.mark.parametrize("bad", [None, 7, float("nan")])
+def test_a_code_must_be_text(field: str, bad: object) -> None:
+    parts: dict[str, object] = {"carrier": "UA", "origin": "SFO", "dest": "ORD"}
+    parts[field] = bad
+    with pytest.raises(ValueError, match=field):
+        flight_id("2026-07-05", parts["carrier"], 1, parts["origin"], parts["dest"], "0100")
+
+
+@pytest.mark.parametrize(("carrier", "airport"), [("9E", "BQN"), ("G4", "1B1"), ("B6", "SJU")])
+def test_codes_may_hold_digits_as_real_ones_do(carrier: str, airport: str) -> None:
+    assert flight_id("2026-07-05", carrier, 1, airport, "ORD", "0100") == (
+        f"2026-07-05_{carrier}_1_{airport}_ORD_0100"
+    )
+
+
+@given(
+    st.integers(min_value=0, max_value=9999),
+    st.from_regex(r"[A-Z0-9]{2}", fullmatch=True),
+    st.from_regex(r"[A-Z0-9]{3}", fullmatch=True),
+    st.from_regex(r"[A-Z0-9]{3}", fullmatch=True),
+)
+def test_a_valid_flight_id_always_splits_back_into_its_parts(
+    number: int, carrier: str, origin: str, dest: str
+) -> None:
+    built = flight_id("2026-07-05", carrier, number, origin, dest, "0100")
+    assert built.split("_") == ["2026-07-05", carrier, str(number), origin, dest, "0100"]
+    assert built == flight_id("2026-07-05", carrier, f"{number:04d}", origin, dest, "0100")
 
 
 # --- Determinism ----------------------------------------------------------------------------------

@@ -8,9 +8,11 @@ them with golden values.
 
 from __future__ import annotations
 
+import operator
 import re
 import uuid
 from datetime import date, datetime
+from typing import SupportsIndex
 
 from cascade.common.timeutils import to_iso_utc
 
@@ -19,17 +21,57 @@ from cascade.common.timeutils import to_iso_utc
 NAMESPACE = uuid.UUID("7ea521dd-e4ec-5d85-b870-735355142ac0")
 
 _HHMM = re.compile(r"[0-9]{4}")
+_DIGITS = re.compile(r"[0-9]+")
+_CODE = re.compile(r"[A-Z0-9]+")
+
+
+def _canonical_flight_number(flight_number: SupportsIndex | str) -> int:
+    """Return the flight number as an int, so ``123`` and ``"0123"`` cannot be two flights.
+
+    A float is refused rather than rounded, whether it is a number or text. A pandas column with a
+    missing value turns ``123`` into ``123.0``, and an id holding that would never join to the real
+    one, with nothing failing. ``operator.index`` is what accepts ``numpy.int64``, which is what a
+    pandas row holds and which is not an ``int``, while refusing every float. A bool passes it too,
+    so it is refused by name.
+    """
+    if isinstance(flight_number, str):
+        if _DIGITS.fullmatch(flight_number):
+            return int(flight_number)
+    elif not isinstance(flight_number, bool):
+        try:
+            number = operator.index(flight_number)
+        except TypeError:
+            pass
+        else:
+            if number >= 0:
+                return number
+    raise ValueError(f"flight_number must be an int or all digits, got {flight_number!r}")
+
+
+def _checked_code(name: str, value: str) -> str:
+    """Refuse a carrier or airport code that is not uppercase alphanumeric.
+
+    Lowercase or a stray space would give one flight a second id, which fails only later, when rows
+    stop joining. Converting it here would hide a bug in whatever produced the value.
+    """
+    if not isinstance(value, str) or not _CODE.fullmatch(value):
+        raise ValueError(f"{name} must be uppercase letters and digits, got {value!r}")
+    return value
 
 
 def flight_id(
     flight_date: date | str,
     carrier: str,
-    flight_number: int | str,
+    flight_number: SupportsIndex | str,
     origin: str,
     dest: str,
     crs_dep_hhmm: str,
 ) -> str:
     """Build the readable flight key, unique per scheduled departure.
+
+    Every part is checked or brought to one form, because a second spelling of a flight would not
+    raise anywhere: it would just stop joining. ``flight_number`` is an integer or all-digit text,
+    and ``carrier``, ``origin`` and ``dest`` must be uppercase alphanumeric. See the helpers above.
 
     ``crs_dep_hhmm`` must be four digits. It is a string because an integer would lose the leading
     zero of ``0905``, which would give the same flight a second id. Only the digit count is checked,
@@ -50,7 +92,11 @@ def flight_id(
         )
     if isinstance(flight_date, str):
         flight_date = date.fromisoformat(flight_date)
-    return f"{flight_date.isoformat()}_{carrier}_{flight_number}_{origin}_{dest}_{crs_dep_hhmm}"
+    number = _canonical_flight_number(flight_number)
+    carrier = _checked_code("carrier", carrier)
+    origin = _checked_code("origin", origin)
+    dest = _checked_code("dest", dest)
+    return f"{flight_date.isoformat()}_{carrier}_{number}_{origin}_{dest}_{crs_dep_hhmm}"
 
 
 def event_id(event_type: str, entity_key: str, event_time: datetime) -> str:
