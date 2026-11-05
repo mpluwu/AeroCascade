@@ -1,0 +1,23 @@
+# Owners are TBD: the team is not decided yet (project notes, "Repo and team").
+# Everything below is a comment on purpose, because GitHub flags rules whose owners do not exist.
+# Once names are known, fill in the role table in the task list and turn these lines into rules.
+#
+# Path                          Role
+# /src/cascade/reference/       DATA
+# /src/cascade/ingest/          DATA
+# /src/cascade/validate/        DATA
+# /src/cascade/normalize/       DATA
+# /configs/anomalies.yaml       DATA
+# /configs/station_overrides.yaml  DATA
+# /src/cascade/events/          STREAM
+# /src/cascade/features/        STREAM
+# /src/cascade/rotation/        STREAM
+# /src/cascade/stream/          STREAM + OPS (processor: STREAM; scorer: OPS)
+# /feature_repo/                STREAM
+# /src/cascade/training/        MODEL
+# /src/cascade/serving/         OPS
+# /src/cascade/monitoring/      OPS
+# /src/cascade/dashboard/       OPS
+# /infra/                       OPS
+# /airflow/                     OPS
+# /.github/                     OPS

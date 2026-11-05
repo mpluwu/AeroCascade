@@ -1,0 +1,36 @@
+# Data and run outputs never go into git (golden rule 7). These are anchored at the repo root so a
+# path such as tests/fixtures/data/ is not caught by accident.
+/data/
+/mlruns/
+/reports/
+
+# Secrets stay local; .env.example is the tracked template.
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+/build/
+/dist/
+*.egg-info/
+
+# Tool caches and coverage output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+/htmlcov/
+
+# DVC local cache and scratch space
+/.dvc/cache/
+/.dvc/tmp/
+
+# BentoML build output
+/bentos/
+/bentoml/

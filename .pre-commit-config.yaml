@@ -1,0 +1,26 @@
+repos:
+  # Local hooks through uv so the ruff version always comes from uv.lock. A pinned mirror repo here
+  # would be a second version to keep in step, and the two would drift apart.
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: uv run --locked --all-extras ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked --all-extras ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+        # The lock file is generated and legitimately large; the limit is meant to catch data files.
+        exclude: ^uv\.lock$
