@@ -110,7 +110,7 @@ the project root, the parent of `configs/`). Unit tests set `CASCADE_ENV_FILE` t
 never read a developer's `.env`.
 
 ## 4. Makefile targets (wrap `cascade` CLI and compose)
-`setup, env, lint, fmt, typecheck, test, test-integration, smoke, up-core, up-stream, up-observe,
+`setup, env, lint, fmt, typecheck, test, ci, test-integration, smoke, up-core, up-stream, up-observe,
 up-airflow, up-tools, up-all, down, ps, logs SERVICE=, check-core, kafka-topics, data-sample,
 data-full, data-report, events, features, stats, train, tune, evaluate, ablations, promote
 VERSION=, rollback, replay START= END= SPEED=, replay-stop, monitor, load-test, demo-days,
@@ -142,7 +142,9 @@ with float32 and horizon sampling; reduce `training.max_rows` if needed.
 
 ## 6. CI (GitHub Actions)
 - `ci.yml` on push and PR: checkout → setup uv (cache) → `make lint` → `make typecheck` →
-  `make test` (coverage report; ≥ 70% on `common/ events/ features/ rotation/`) → `make smoke`.
+  `make test` (coverage report; ≥ 70% on `common/ events/ features/ rotation/`) → `make smoke`
+  (added by T1.10, when the pipeline it runs exists). `make ci` runs the same make commands locally,
+  and `tests/unit/test_ci_workflow.py` fails if the two differ.
 - `integration.yml` (manual dispatch and nightly, optional): `make up-core`
   → `make test-integration` → logs on failure.
 - `images.yml` (P2): build images on `main`; push to GHCR with `GITHUB_TOKEN`.
@@ -185,8 +187,8 @@ MLflow; fixed seeds; deterministic IDs; `make smoke` reproduces the fixture pipe
 ## 11. Security basics
 `.env` git-ignored; secrets only via env; ports on localhost; read-only DB user for Grafana and
 the dashboard; validate and size-limit all external inputs (XML parser with entity expansion
-disabled, e.g. `defusedxml`); no personal data; dependency audit (`uv pip audit` or `pip-audit`)
-in CI as non-blocking info.
+disabled, e.g. `defusedxml`); no personal data; dependency audit (`uv audit`, experimental in uv
+0.13.7, which has no `uv pip audit`) in CI as non-blocking info.
 
 ## 12. Kubernetes (P2)
 `infra/k8s/` with kind: Deployments for bento (2 replicas) and scorer (HPA on CPU), ConfigMap from

@@ -21,7 +21,7 @@ SPEED ?= 300
 # A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
 not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see the task list)" >&2; exit 1
 
-.PHONY: help setup env lint fmt typecheck test test-integration smoke \
+.PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features stats train tune evaluate ablations \
 	promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
@@ -56,6 +56,10 @@ typecheck: ## Run mypy on the package, then --strict on the packages that must b
 
 test: ## Run unit tests with coverage; never needs docker
 	$(UV_RUN) pytest tests/unit --cov --cov-report=term-missing
+
+# Prerequisites and no recipe of its own: these are the blocking steps of .github/workflows/ci.yml, and
+# tests/unit/test_ci_workflow.py fails if the two lists ever differ. T1.10 adds smoke to both.
+ci: lint typecheck test ## Run the same checks as CI, in the same order; needs no docker and no .env
 
 test-integration: ## Run tests that need docker services; start them first with make up-core
 	$(UV_RUN) pytest tests/integration -m integration

@@ -17,8 +17,13 @@ system package.
 make setup   # uv venv with all extras, pre-commit hooks
 make lint    # ruff check and ruff format --check
 make test    # unit tests with coverage; never needs docker
+make ci      # lint, typecheck and test: exactly the blocking steps of the CI workflow
 make         # lists every target and which task delivers the ones that are still stubs
 ```
+
+`make ci` works in a fresh clone with no `.env`, no data and no docker. The workflow is in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). It also prints a dependency audit, which never
+fails the build; run it locally with `uv audit --preview-features audit-command --locked`.
 
 The CLI is installed into the venv: `uv run --locked --all-extras cascade --help`.
 

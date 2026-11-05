@@ -1,0 +1,57 @@
+# The checks every change must pass. The blocking steps are the same make commands as `make ci`, so a
+# laptop and GitHub cannot disagree about what "passing" means; tests/unit/test_ci_workflow.py holds
+# the two together. No step starts docker: `make test-integration` needs running services and stays
+# out of this file.
+#
+# The project has no remote yet (project notes, "Repo and team"), so this file has only been
+# validated with actionlint and by running `make ci` in a fresh clone, never on GitHub itself.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# CI only reads the code. Anything more would be a privilege a compromised dependency could use.
+permissions:
+  contents: read
+
+# A new push makes a running PR check pointless, so it is cancelled. Runs on main are not: each commit
+# on main keeps its own result, otherwise a red commit could be hidden by the next push.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    # A generous limit for a cold cache. Its job is to stop a hung process using up runner minutes.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # uv is pinned so that the lock file is always read by the version the images use
+      # (infra/docker/app.Dockerfile). Python comes from .python-version.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.7"
+          enable-cache: true
+
+      # `import lightgbm` fails without this on Ubuntu 24.04 (project notes, "Env: system libs").
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgomp1
+
+      - run: make lint
+      - run: make typecheck
+      - run: make test
+
+      # T1.10 adds `make smoke` here and to `make ci`: 08 section 6 lists it, but the pipeline it runs
+      # does not exist until then.
+
+      # Information only (08 section 11). The answer changes whenever an advisory is published, even
+      # with no change in this repo, so it must not decide whether a commit is green. `uv audit` is
+      # experimental in uv 0.13.7, and a change in it could not break the build either.
+      - name: Dependency audit (information only)
+        continue-on-error: true
+        run: uv audit --preview-features audit-command --locked
