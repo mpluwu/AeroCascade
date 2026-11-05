@@ -1,0 +1,51 @@
+# 09 — OCC dashboard and demo
+
+## 1. Dashboard (Streamlit, `cascade.dashboard.app`, port 8501)
+Reads Postgres (read-only user), Feast online stores and BentoML. Refreshes every
+`dashboard.refresh_seconds` (use the Streamlit auto-rerun mechanism of the installed version,
+e.g. fragments with a run interval). A header shows the active sim run, the sim clock, speed,
+champion/challenger versions and open alerts.
+
+| Page | Content | P |
+|---|---|---|
+| Network | Map (pydeck) of airports: size = scheduled departures in the next 2 h, colour = flight category; hub table with weather, `o_overdue_deps_now`, mean departure delay last 60 min | P0 |
+| At-risk flights | Flights departing in the next 4 h ranked by `risk = α·p_del15 + β·min(q90/120, 1)` (α, β from config, adjustable in the sidebar — W2 decoupled objectives). Columns: flight, route, sched dep (local), tail, horizon, `p_del15` bar, q50/q90, risk trend of the last scores, top 3 factors from `/explain`, trigger of the last update. Alert-budget line at `alert_budget_share`. Filters: origin, hub only, minimum probability | P0 |
+| Rotation chain | Select a tail (or click a flight): timeline of the day's legs with scheduled vs actual/projected times, slack per turn, propagated delay estimate, score history per leg. Shows the cascade re-scoring visually | P0 |
+| Model & data health | Latest window metrics (PR-AUC, Brier, ECE, base rate vs mean prediction), drift share, stale-METAR share, alerts; links to Grafana, MLflow, Airflow, Kafka UI | P0 |
+| Live | Live hub weather from `cascade_live`, active FAA NAS programs, what-if scoring form (live mode); clear banner: "live weather only, no live flight data" | P1 |
+| What-if (sim) | Same form against the sim airport state at the current sim time | P0 |
+
+UX rules (W12): show uncertainty (q50–q90) next to every probability; explain with plain-language
+factor names (keep a mapping from feature name to label, e.g. `prop_delay_est_min` → "Late inbound
+aircraft (propagated)"); never present a probability as certainty; mark shadow scores as such.
+
+## 2. Demo-day selection — `scripts/find_demo_days.py`
+Ranks days in the replay window by hub weather impact: IFR/LIFR hours at hubs (METAR) and
+weather-attributed delay minutes (BTS cause columns, analysis-only). Outputs the top 5 days with a
+one-line description each to `reports/assets/demo_days.md`. Summer mornings at SFO (low stratus)
+and summer thunderstorms at EWR, ORD, IAH and DEN are the expected candidates.
+
+## 3. Demo script (≈10 min; adapt to the jury's time slot)
+1. **Problem and architecture (1 min):** the question from chapter 00, the component diagram.
+2. **Start a replay (1 min):** `make replay START=<demo day 05:00 local> SPEED=300`; show Kafka UI
+   with events flowing and the sim clock in the dashboard header.
+3. **Network and at-risk list (2 min):** fog builds at SFO; SFO departures climb the ranking; open
+   the factors of the top flight.
+4. **Propagation (2 min):** open the aircraft's rotation chain; an inbound gate-out arrives late
+   and the downstream legs (e.g. SFO→ORD→EWR) are re-scored within seconds (`event:inbound_out`).
+5. **Operations (2 min):** Grafana service-health and model-quality boards (latency p99, consumer
+   lag, window PR-AUC with delayed labels, drift share); MLflow champion vs challenger; the
+   Airflow run of the latest monthly retrain and its gate decision.
+6. **Live layer (1 min, P1):** today's real hub weather and FAA programs; a what-if score.
+7. **Design decisions and lessons (1 min):** parity, point-in-time correctness, why feature drift
+   does not trigger retraining, limitations.
+
+## 4. Backup plan
+- `make demo` runs the whole sequence with fixed parameters; rehearse it twice.
+- Record a 4–5 minute screen video of the full demo and keep screenshots of every step in
+  `reports/assets/demo_backup/`.
+- Keep a pre-built database snapshot of a completed sim run (`pg_dump`) so the dashboard works
+  even if streaming fails on the day.
+- Pre-demo checklist: Docker Desktop memory, `make check-core`, champion loaded
+  (`/model_info`), replay day selected, Grafana logged in, browser tabs open, network not required
+  except for the live panel.
