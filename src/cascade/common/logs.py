@@ -22,8 +22,9 @@ Two guarantees apply to every value of every line that reaches the formatter:
   parser accepts, and this project logs NaN features and metrics such as PR-AUC on an empty window.
   Those values become the strings ``"NaN"``, ``"Infinity"`` and ``"-Infinity"``. ``null`` would be
   shorter but would hide which one happened, and it reads the same as a value that was never set.
-* **Secrets are masked,** first by key name, then inside text: ``password=...``, ``X-Api-Key: ...``
-  and ``Bearer ...`` in a message or a libpq connection string, and ``user:password@`` in a URI.
+* **Secrets are masked,** first by key name, then inside text: ``password=...``,
+  ``password => ...``, ``X-Api-Key: ...``, ``Cookie: ...`` and ``Bearer ...`` in a message or a
+  libpq connection string, and ``user:password@`` in a URI.
 
 Masking is the last line of defense, not a license to log secrets. It recognizes a secret only by
 what stands next to it, so ``log.info("login %s", password)`` cannot be caught. It also prefers to
@@ -71,6 +72,7 @@ _SENSITIVE_KEY_PARTS = (
     "access_key",
     "credential",
     "authorization",
+    "cookie",
 )
 _MASK = "***"
 _CYCLE_MARKER = "<cycle>"
@@ -82,10 +84,13 @@ _TOO_DEEP_MARKER = "<too deep>"
 # starts with a quote. The optional scheme stops ``Authorization: Bearer x`` from masking only the
 # word "Bearer". The rest of the name is bounded because ``[\w-]*`` would rescan a long word from
 # every name inside it: 100 KB of repeated "token" froze a log call for 20 s before the bound.
+# ``=>`` is tried first: as ``=`` followed by a value, it would mask the ">" and print the secret.
+# Bare "auth" is not a name here, since it would also mask "author".
 _SENSITIVE_NAME = "|".join(part.replace("_", "[_-]") for part in _SENSITIVE_KEY_PARTS)
+_SEPARATOR = r"\s*(?:=>|[=:])\s*"
 _NAMED_SECRET = re.compile(
     rf"""
-    ((?:{_SENSITIVE_NAME})[\w-]{{0,64}}["']?\s*[=:]\s*)  # the name and separator, kept
+    ((?:{_SENSITIVE_NAME})[\w-]{{0,64}}["']?{_SEPARATOR})  # the name and separator, kept
     (?:(?:Bearer|Basic|Token)\s+)?
     (?:"(?:[^"\\]|\\.)*"\S*|'(?:[^'\\]|\\.)*'\S*|\S+)
     """,
@@ -95,6 +100,9 @@ _NAMED_SECRET = re.compile(
 # that keeps a later @ in a path or query (http://host:5000/a@b) from looking like a password.
 _URI_PASSWORD = re.compile(r"(://[^\s/?#:@]*:)[^\s/?#]*(?=@)")
 _BEARER_TOKEN = re.compile(r"\b(Bearer\s+)[^\s\"',;]+", re.IGNORECASE)
+# A cookie header holds several values separated by "; ", so stopping at whitespace would print all
+# but the first. It runs to the end of the line instead, the same preference for hiding too much.
+_COOKIE_HEADER = re.compile(rf"""(cookie[\w-]{{0,64}}["']?{_SEPARATOR})[^\r\n]+""", re.IGNORECASE)
 
 
 def _is_sensitive(key: object) -> bool:
@@ -105,6 +113,7 @@ def _is_sensitive(key: object) -> bool:
 
 def scrub_text(text: str) -> str:
     """Mask secrets that a string carries inside itself, such as a connection string or message."""
+    text = _COOKIE_HEADER.sub(rf"\g<1>{_MASK}", text)
     text = _NAMED_SECRET.sub(rf"\g<1>{_MASK}", text)
     text = _URI_PASSWORD.sub(rf"\g<1>{_MASK}", text)
     return _BEARER_TOKEN.sub(rf"\g<1>{_MASK}", text)

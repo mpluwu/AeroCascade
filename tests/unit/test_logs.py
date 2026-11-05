@@ -174,9 +174,9 @@ def test_masking_covers_bound_context(stream: io.StringIO) -> None:
 
 def test_ordinary_keys_are_left_alone(stream: io.StringIO) -> None:
     configure_logging("svc", level="INFO", stream=stream)
-    get_logger("x").info("hello", user="cascade", host="localhost")
+    get_logger("x").info("hello", user="cascade", host="localhost", author="alice")
     [line] = lines(stream)
-    assert (line["user"], line["host"]) == ("cascade", "localhost")
+    assert (line["user"], line["host"], line["author"]) == ("cascade", "localhost", "alice")
 
 
 # --- Secrets under other names and inside text ----------------------------------------------------
@@ -195,6 +195,9 @@ def test_ordinary_keys_are_left_alone(stream: io.StringIO) -> None:
         "credentials",
         "authorization",
         "Proxy-Authorization",
+        "cookie",
+        "Set-Cookie",
+        "session_cookies",
     ],
 )
 def test_other_secret_names_are_masked(key: str, stream: io.StringIO) -> None:
@@ -225,6 +228,16 @@ def test_other_secret_names_are_masked(key: str, stream: io.StringIO) -> None:
         ("redis://:hunter2@redis:6379/0", "redis://:***@redis:6379/0"),
         ("s3://user:hun@ter2@minio:9000/b", "s3://user:***@minio:9000/b"),
         ("try http://u:hunter2@h:1/x then", "try http://u:***@h:1/x then"),
+        ("password => hunter2", "password => ***"),
+        ("password=>hunter2 ok", "password=>*** ok"),
+        ("""{"password" => "hun ter2", "user" => "x"}""", """{"password" => *** "user" => "x"}"""),
+        (":api_key => hunter2", ":api_key => ***"),
+        ("db_passwd: hunter2", "db_passwd: ***"),
+        ("PWD=hunter2", "PWD=***"),
+        ("Cookie: session=hunter2", "Cookie: ***"),
+        ("Cookie: a=1; session=hunter2; b=ter2", "Cookie: ***"),
+        ("Set-Cookie: session=hunter2; Path=/; HttpOnly", "Set-Cookie: ***"),
+        ("sent\nCookie: a=hunter2; b=ter2\nnext line", "sent\nCookie: ***\nnext line"),
     ],
 )
 def test_secrets_inside_text_are_masked(text: str, expected: str, stream: io.StringIO) -> None:
@@ -313,6 +326,9 @@ def test_objects_rendered_by_repr_are_masked(stream: io.StringIO) -> None:
         'password="' + "a" * 100_000,
         "://u:" * 20_000,
         "a-" * 50_000,
+        "cookie" * 20_000,
+        "cookie=" * 11_000,
+        "password=>" * 11_000,
     ],
 )
 def test_masking_stays_fast_on_long_repetitive_text(text: str, stream: io.StringIO) -> None:
@@ -335,6 +351,11 @@ def test_masking_stays_fast_on_long_repetitive_text(text: str, stream: io.String
         "host=localhost port=5432 dbname=cascade user=cascade",
         "2026-07-15_UA_123_SFO_ORD_0905",
         "12:30 UTC, ratio=0.5",
+        "author=alice",
+        "author: alice",
+        "authored_by=alice",
+        "authorized=true",
+        "duration => 5",
     ],
 )
 def test_ordinary_text_is_left_alone(text: str, stream: io.StringIO) -> None:
