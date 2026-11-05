@@ -248,6 +248,38 @@ def test_typo_in_dotenv_raises(name: str, env_file: Path) -> None:
         load_settings(env_file=env_file)
 
 
+def test_empty_value_of_a_misspelled_name_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The documented limit of the typo check: compose passes ${VAR:-} as an empty string, and an
+    # empty value overrides nothing, so the setting keeps the value it would have had anyway.
+    monkeypatch.setenv("CASCADE__POSTGRES__PROT", "")
+    assert load_settings().postgres.port == 5432
+
+
+@pytest.mark.parametrize("key", ["DEFUALT", "default_rate", "12O", "1.5", "-5", "٣", "120 "])
+def test_misspelled_horizon_sampling_key_from_env_raises(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(f"CASCADE__TRAINING__HORIZON_SAMPLING__{key}", "0.9")
+    with pytest.raises(ValidationError, match="minutes or 'default'"):
+        load_settings()
+
+
+@pytest.mark.parametrize("key", ["defualt", "Default", "12O", "", "1.5"])
+def test_misspelled_horizon_sampling_key_from_json_or_yaml_raises(
+    key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CASCADE__TRAINING__HORIZON_SAMPLING", json.dumps({key: 0.5}))
+    with pytest.raises(ValidationError, match="minutes or 'default'"):
+        load_settings()
+    monkeypatch.delenv("CASCADE__TRAINING__HORIZON_SAMPLING")
+    config = default_block()
+    config["training"]["horizon_sampling"][key] = 0.5
+    path = tmp_path / "typo.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValidationError, match="minutes or 'default'"):
+        load_settings(config_file=path)
+
+
 def test_typo_in_yaml_raises(tmp_path: Path) -> None:
     config = default_block()
     config["kafka"]["bootstrap_server"] = config["kafka"].pop("bootstrap_servers")
@@ -337,7 +369,12 @@ def test_secrets_are_readable_on_purpose(settings_with_secrets: Settings) -> Non
 
 @pytest.mark.parametrize(
     "name",
-    ["CASCADE__POSTGRES__PASSWORDD", "CASCADE__POSTGRES__PORT", "CASCADE__POSTGRE__PASSWORD"],
+    [
+        "CASCADE__POSTGRES__PASSWORDD",
+        "CASCADE__POSTGRES__PORT",
+        "CASCADE__POSTGRE__PASSWORD",
+        "CASCADE__TRAINING__HORIZON_SAMPLING__PASSWORD",
+    ],
 )
 def test_validation_errors_never_echo_the_value(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(name, SECRET)
@@ -638,6 +675,24 @@ def test_a_missing_file_named_by_a_variable_raises(
     monkeypatch.setenv(variable, str(tmp_path / "absent"))
     with pytest.raises(FileNotFoundError, match=variable):
         load_settings()
+
+
+@pytest.mark.parametrize("variable", ["CASCADE_CONFIG_FILE", "CASCADE_ENV_FILE"])
+def test_a_directory_named_by_a_variable_raises(
+    variable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # For the env file this used to load nothing and raise nothing, so a typo looked like a config
+    # with no credentials, on default ports.
+    monkeypatch.setenv(variable, str(tmp_path))
+    with pytest.raises(IsADirectoryError, match=variable):
+        load_settings()
+
+
+def test_explicit_directories_raise(tmp_path: Path) -> None:
+    with pytest.raises(IsADirectoryError, match="config_file"):
+        load_settings(config_file=tmp_path)
+    with pytest.raises(IsADirectoryError, match="env_file"):
+        load_settings(env_file=tmp_path)
 
 
 def test_missing_explicit_files_raise(tmp_path: Path) -> None:

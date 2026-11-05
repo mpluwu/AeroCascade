@@ -64,7 +64,8 @@ docker.
 
 Every setting lives in [`configs/default.yaml`](configs/default.yaml). Override one key with
 `CASCADE__SECTION__KEY=value`, for example `CASCADE__KAFKA__BOOTSTRAP_SERVERS=kafka:19092` or, as
-JSON, `CASCADE__SCOPE__CARRIERS='["UA","DL"]'`. A misspelled `CASCADE__` name raises an error.
+JSON, `CASCADE__SCOPE__CARRIERS='["UA","DL"]'`. A misspelled `CASCADE__` section or key raises an
+error, unless its value is empty: an empty value counts as unset.
 Credentials never go in the YAML: copy `.env.example` to `.env` (git-ignored) and replace the values.
 The full precedence order is in [`docs/spec/08_infrastructure_ci_testing.md`](docs/spec/08_infrastructure_ci_testing.md) §3.
 

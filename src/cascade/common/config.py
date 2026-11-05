@@ -10,7 +10,11 @@ that safe:
   containers, so reading them here means no value has to be repeated in ``.env``.
 * **Typos fail loudly.** Every section forbids unknown keys and unknown ``CASCADE__`` sections
   raise, because a misspelled override that silently falls back to a default looks exactly like a
-  working system while running on the wrong value.
+  working system while running on the wrong value. ``training.horizon_sampling`` has data as keys,
+  so its keys are checked by shape: minutes or ``default``. Two things are not caught. An empty
+  value counts as unset, because compose often passes ``${VAR:-}``, so a misspelled name holding one
+  is skipped; it was overriding nothing anyway. And a complete new entry in ``kafka.topics`` is a
+  new topic, not a typo.
 * **Secrets stay out of output.** They are ``SecretStr``, default ``None``, and excluded from
   ``repr`` and from dumps, so a logged or hashed config can never carry them. Validation errors hide
   their input for the same reason: otherwise a misspelled ``CASCADE__POSTGRES__PASSWORD`` would
@@ -26,6 +30,7 @@ this module has no effect on child processes or other libraries.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -44,6 +49,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     StringConstraints,
     WrapSerializer,
+    field_validator,
 )
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
@@ -60,6 +66,7 @@ _ENV_DELIMITER = "__"
 _CONFIG_FILE_VARIABLE = "CASCADE_CONFIG_FILE"
 _ENV_FILE_VARIABLE = "CASCADE_ENV_FILE"
 _DEFAULT_CONFIG_RELATIVE = Path("configs") / "default.yaml"
+_HORIZON_SAMPLING_KEY = re.compile(r"[0-9]+|default")
 
 # Standard variables that compose and the client tools already share, mapped to (section, key).
 _TOOL_VARIABLES: dict[str, tuple[str, str]] = {
@@ -241,6 +248,22 @@ class TrainingSettings(_Section):
     tuning: TuningSettings
     retrain_window_months: int
 
+    @field_validator("horizon_sampling")
+    @classmethod
+    def _horizon_sampling_keys_are_horizons(
+        cls, samples: Mapping[str, float]
+    ) -> Mapping[str, float]:
+        """Refuse a key that is neither minutes nor ``default``; only the key names are reported.
+
+        The keys are free-form data, so ``extra="forbid"`` cannot see them. Without this check
+        ``CASCADE__TRAINING__HORIZON_SAMPLING__DEFUALT=0.9`` would load, leave the real default in
+        force and sample training rows at a rate nobody asked for.
+        """
+        unknown = sorted(key for key in samples if not _HORIZON_SAMPLING_KEY.fullmatch(key))
+        if unknown:
+            raise ValueError(f"keys must be minutes or 'default', got {unknown}")
+        return samples
+
 
 class RegistrySettings(_Section):
     """MLflow registered model name and aliases."""
@@ -419,10 +442,17 @@ _requested_paths: ContextVar[_SourcePaths | None] = ContextVar(
 
 
 def _existing_file(path: Path, origin: str) -> Path:
-    """Return ``path`` as absolute, or raise: a mistyped explicit path must not be ignored."""
+    """Return ``path`` as absolute, or raise: a mistyped explicit path must not be ignored.
+
+    A directory is refused because the dotenv reader skips one without a word, which would look like
+    a config with no credentials. The test is not ``is_file``, because the null device has to stay
+    valid: that is how tests turn ``.env`` off.
+    """
     resolved = path.expanduser().resolve()
     if not resolved.exists():
         raise FileNotFoundError(f"{origin} points to a missing file: {resolved}")
+    if resolved.is_dir():
+        raise IsADirectoryError(f"{origin} points to a directory, not a file: {resolved}")
     return resolved
 
 

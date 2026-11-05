@@ -100,8 +100,11 @@ Postgres on 5432 changes one line. Containers always use `postgres:5432`.
    `MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL` (`s3.endpoint_url`);
 5. `configs/default.yaml`.
 
-Complex values are JSON (`CASCADE__SCOPE__CARRIERS='["UA","DL"]'`). A misspelled `CASCADE__` name
-raises. Other variables in `.env` are ignored, and `os.environ` is never changed.
+Complex values are JSON (`CASCADE__SCOPE__CARRIERS='["UA","DL"]'`). A misspelled `CASCADE__` section
+or key raises, including a `training.horizon_sampling` key that is neither minutes nor `default`. An
+empty value counts as unset, so a misspelled name with an empty value is skipped, and a complete new
+entry in `kafka.topics` is a new topic rather than a typo. Other variables in `.env` are ignored, and
+loading settings never changes `os.environ`.
 
 Two variables locate the files and are read from the process environment only:
 `CASCADE_CONFIG_FILE` (otherwise the nearest `configs/default.yaml` searching upward from the
