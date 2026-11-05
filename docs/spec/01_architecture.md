@@ -160,6 +160,15 @@ splits:                        # assigned by scheduled departure date (UTC)
   test:   ["2026-01-01", "2026-06-30"]
   replay: ["2026-07-01", null] # null = latest available
 
+reference:                     # airports and weather-station mapping (chapter 02 section 4)
+  territory_networks: [PR_ASOS, VI_ASOS, GU_ASOS]   # on top of the 50 {ST}_ASOS state networks
+  station_max_km: 15           # a code match or the nearest station must lie within this distance
+  min_flight_coverage: 0.98    # in-scope flights with both airports mapped
+
+validation:                    # thresholds shared by normalizers and the GX suites (T2.3)
+  time_consistency_tolerance_min: 5
+  min_time_consistency: 0.995
+
 prediction:
   delay_threshold_min: 15
   horizons_min: [240, 180, 120, 60, 30]

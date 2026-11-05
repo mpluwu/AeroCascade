@@ -163,6 +163,21 @@ class SplitsSettings(_Section):
     replay: tuple[date, date | None]
 
 
+class ReferenceSettings(_Section):
+    """Rules for the airport reference and the weather-station mapping (chapter 02 section 4)."""
+
+    territory_networks: tuple[str, ...]
+    station_max_km: float = Field(gt=0)
+    min_flight_coverage: float = Field(ge=0, le=1)
+
+
+class ValidationSettings(_Section):
+    """Data-quality thresholds shared by the normalizers and the validation suites."""
+
+    time_consistency_tolerance_min: float = Field(ge=0)
+    min_time_consistency: float = Field(ge=0, le=1)
+
+
 class PredictionSettings(_Section):
     """The label threshold and when flights get scored."""
 
@@ -580,6 +595,8 @@ class Settings(BaseSettings):
     project: ProjectSettings
     scope: ScopeSettings
     splits: SplitsSettings
+    reference: ReferenceSettings
+    validation: ValidationSettings
     prediction: PredictionSettings
     events: EventsSettings
     rotation: RotationSettings

@@ -81,6 +81,57 @@ demo_app = _group("demo", "Run the skeleton demo and the scripted demo. Delivere
 check_app = _group("check", "Health-check the running services. Delivered by T0.3.")
 
 
+_START_OPTION = typer.Option(None, "--start", help="First month, YYYY-MM. Default: sample month.")
+_END_OPTION = typer.Option(None, "--end", help="Last month, YYYY-MM. Default: the same as --start.")
+
+
+def _months(start: str | None, end: str | None) -> list[str]:
+    """Resolve a month range for a command; with no options it is the configured sample month."""
+    from cascade.common.config import get_settings
+    from cascade.common.timeutils import month_range
+
+    first = start or get_settings().scope.sample_month
+    return month_range(first, end or first)
+
+
+@ref_app.command("airports")
+def ref_airports(
+    refresh_stations: bool = typer.Option(
+        False, "--refresh-stations", help="Download the IEM station list again."
+    ),
+) -> None:
+    """Build the airport reference and station map for the airports in the filtered BTS months."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.reference.build import build_reference
+
+    configure_logging("ref-airports")
+    summary = build_reference(get_settings(), refresh_stations=refresh_stations)
+    typer.echo(f"airports: {summary.airports}, mapped: {summary.mapped}, rules: {summary.rules}")
+    typer.echo(f"flights with both airports mapped: {summary.flight_coverage:.2%}")
+    typer.echo(f"unmapped: {', '.join(summary.unmapped) or 'none'}")
+    typer.echo(f"without time zone: {', '.join(summary.without_timezone) or 'none'}")
+
+
+@ingest_app.command("bts")
+def ingest_bts(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Download BTS months one at a time and keep the carriers in scope."""
+    from cascade.common.config import get_settings
+    from cascade.common.http_client import HttpClient
+    from cascade.common.logs import configure_logging
+    from cascade.ingest.bts import ingest_month
+
+    configure_logging("ingest-bts")
+    settings = get_settings()
+    with HttpClient(settings.http, cache_dir=settings.http_cache_path) as client:
+        for month in _months(start, end):
+            result = ingest_month(settings, client, month)
+            typer.echo(f"{month}: {result.rows} in-scope rows, cached zip: {result.from_cache}")
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.

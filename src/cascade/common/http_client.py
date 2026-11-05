@@ -316,6 +316,7 @@ class HttpClient:
         params: Params | None = None,
         expected_sha256: str | None = None,
         validate_file: Callable[[Path], bool] | None = None,
+        force: bool = False,
     ) -> DownloadResult:
         """Stream ``url`` to ``dest``, or keep ``dest`` if it already exists and may be reused.
 
@@ -327,10 +328,14 @@ class HttpClient:
         ``validate_file`` gets a complete file and returns False to reject it, which is retried for
         a new body. A 204 has no file to keep, so it raises ``HttpStatusError``. Raises
         ``UrlQueryConflictError`` if ``url`` has a query and ``params`` are given as well.
+
+        ``force`` fetches even when the existing file would be reused, for a caller who knows the
+        file is complete but out of date (an IEM file of the current year). The old file stays in
+        place until the new one has passed every check.
         """
         final_url = _final_url(url, params)
         expected = expected_sha256.lower() if expected_sha256 is not None else None
-        if dest.is_file():
+        if dest.is_file() and not force:
             existing = sha256_file(dest)
             if expected is not None and existing != expected:
                 log.warning("http.existing_file_checksum_mismatch", url=url, path=str(dest))

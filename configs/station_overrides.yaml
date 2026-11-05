@@ -1,0 +1,7 @@
+# Manual airport -> IEM station choices, used before the automatic rules of chapter 02 section 4.
+# Key: the airport code BTS uses. Value: the IEM station id, or null to force "unmapped".
+# Add a line only after checking that asos.py really serves that station, and say how you checked.
+overrides:
+  # Saipan is in no network file (GU_ASOS and MP_ASOS do not list it), but asos.py serves PGSN.
+  # Checked 2026-11-05: hourly routine reports for 2026-07-01 came back.
+  SPN: PGSN

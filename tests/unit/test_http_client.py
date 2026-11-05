@@ -966,3 +966,21 @@ def test_context_manager_closes_the_client(harness: Harness) -> None:
         client.get(URL)
     with pytest.raises(RuntimeError):
         client.get(URL)
+
+
+def test_force_fetches_over_a_good_file_and_replaces_it(harness: Harness, tmp_path: Path) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(b"older but valid")
+    result = harness.client([httpx.Response(200, content=BODY)]).download(URL, dest, force=True)
+    assert len(harness.requests) == 1
+    assert result.from_cache is False
+    assert dest.read_bytes() == BODY
+
+
+def test_force_keeps_the_old_file_when_the_new_body_fails(harness: Harness, tmp_path: Path) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(b"older but valid")
+    client = harness.client([httpx.Response(404)])
+    with pytest.raises(HttpStatusError):
+        client.download(URL, dest, force=True)
+    assert dest.read_bytes() == b"older but valid"

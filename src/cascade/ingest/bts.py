@@ -1,0 +1,181 @@
+"""Download BTS On-Time monthly zips and cut them down to the carriers in scope.
+
+Etiquette (chapter 02 section 2): one file at a time, an existing good zip is never fetched again,
+and every zip is checked before it replaces anything. All columns are read as text, as chapter 02
+section 3 asks, because numbers arrive as ``1.00`` and HHMM fields lose their leading zero when a
+parser guesses a numeric type. Typing happens in ``cascade.normalize.flights``, in one place.
+"""
+
+from __future__ import annotations
+
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+from cascade.common.config import Settings
+from cascade.common.fileio import atomic_write
+from cascade.common.http_client import HttpClient
+from cascade.common.logs import get_logger
+from cascade.common.timeutils import utc_now
+from cascade.ingest.manifest import ManifestEntry, append_entry, latest_entries
+
+log = get_logger(__name__)
+
+SOURCE = "bts"
+_URL = (
+    "https://transtats.bts.gov/PREZIP/"
+    "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{year}_{month}.zip"
+)
+_CSV_CHUNK_ROWS = 200_000
+
+COLUMNS_USED = [
+    "Year",
+    "Month",
+    "DayofMonth",
+    "DayOfWeek",
+    "FlightDate",
+    "Reporting_Airline",
+    "Tail_Number",
+    "Flight_Number_Reporting_Airline",
+    "Origin",
+    "OriginState",
+    "Dest",
+    "DestState",
+    "CRSDepTime",
+    "DepTime",
+    "DepDelay",
+    "DepDelayMinutes",
+    "DepDel15",
+    "TaxiOut",
+    "WheelsOff",
+    "WheelsOn",
+    "TaxiIn",
+    "CRSArrTime",
+    "ArrTime",
+    "ArrDelay",
+    "ArrDelayMinutes",
+    "ArrDel15",
+    "Cancelled",
+    "CancellationCode",
+    "Diverted",
+    "CRSElapsedTime",
+    "ActualElapsedTime",
+    "AirTime",
+    "Distance",
+    "CarrierDelay",
+    "WeatherDelay",
+    "NASDelay",
+    "SecurityDelay",
+    "LateAircraftDelay",
+]
+
+
+@dataclass(frozen=True)
+class BtsMonth:
+    """Where one month ended up and how many rows survived the carrier filter."""
+
+    month: str
+    zip_path: Path
+    interim_path: Path
+    rows: int
+    from_cache: bool
+
+
+def bts_url(month: str) -> str:
+    """Return the zip URL; BTS does not zero-pad the month."""
+    year, number = month.split("-")
+    return _URL.format(year=int(year), month=int(number))
+
+
+def zip_path(data_path: Path, month: str) -> Path:
+    """Return the raw zip's path (chapter 01 section 5)."""
+    return data_path / "raw" / "bts" / month[:4] / bts_url(month).rsplit("/", 1)[1]
+
+
+def interim_path(data_path: Path, month: str) -> Path:
+    """Return the filtered month's path (chapter 01 section 5)."""
+    return data_path / "interim" / "bts_filtered" / f"{month}.parquet"
+
+
+def is_valid_zip(path: Path) -> bool:
+    """Accept a zip only if it opens, passes its CRCs and holds a CSV."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            has_csv = any(name.lower().endswith(".csv") for name in archive.namelist())
+            return has_csv and archive.testzip() is None
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def filter_zip(path: Path, carriers: tuple[str, ...]) -> pd.DataFrame:
+    """Read the zip's CSV as text and keep the carriers in scope, with row lineage.
+
+    It reads in chunks and filters each one, because a month holds over 600,000 rows across all
+    carriers and only about a tenth of them are in scope. ``source_row`` is the 0-based data row in
+    the CSV, counted before the filter.
+    """
+    with zipfile.ZipFile(path) as archive:
+        member = next(name for name in archive.namelist() if name.lower().endswith(".csv"))
+        with archive.open(member) as handle:
+            chunks = pd.read_csv(
+                handle,
+                dtype=str,
+                usecols=lambda column: column in COLUMNS_USED,
+                keep_default_na=False,
+                na_values=[""],
+                chunksize=_CSV_CHUNK_ROWS,
+            )
+            kept = [chunk[chunk["Reporting_Airline"].isin(carriers)] for chunk in chunks]
+    filtered = pd.concat(kept)
+    filtered["source_row"] = filtered.index.astype("int64")
+    filtered["source_file"] = path.name
+    return filtered.reset_index(drop=True)
+
+
+def ingest_month(settings: Settings, client: HttpClient, month: str) -> BtsMonth:
+    """Make sure one month's zip and its filtered Parquet exist; safe to run again.
+
+    The Parquet is rebuilt whenever the zip was fetched anew or the file is absent. A manifest line
+    is written for a real download, or for an existing zip the manifest has never seen.
+    """
+    data_path = settings.data_path
+    url = bts_url(month)
+    raw = zip_path(data_path, month)
+    result = client.download(url, raw, validate_file=is_valid_zip)
+    relative = str(raw.relative_to(data_path))
+    known = latest_entries(data_path, SOURCE).get(relative)
+    interim = interim_path(data_path, month)
+    if not result.from_cache or known is None or known.sha256 != result.sha256:
+        frame = filter_zip(raw, settings.scope.carriers)
+        _write_interim(frame, interim)
+        append_entry(
+            data_path,
+            ManifestEntry(
+                source=SOURCE,
+                url=url,
+                path=relative,
+                bytes=result.size_bytes,
+                sha256=result.sha256,
+                http_status=200,
+                downloaded_at=utc_now(),
+                rows=len(frame),
+                notes="" if known is None else f"previous sha256 {known.sha256}",
+            ),
+        )
+        rows = len(frame)
+    elif not interim.is_file():
+        frame = filter_zip(raw, settings.scope.carriers)
+        _write_interim(frame, interim)
+        rows = len(frame)
+    else:
+        rows = known.rows if known.rows is not None else len(pd.read_parquet(interim, columns=[]))
+    log.info("bts.month_ready", month=month, rows=rows, from_cache=result.from_cache)
+    return BtsMonth(month, raw, interim, rows, result.from_cache)
+
+
+def _write_interim(frame: pd.DataFrame, path: Path) -> None:
+    """Write the filtered month in one atomic step."""
+    with atomic_write(path) as temp:
+        frame.to_parquet(temp, compression="zstd", index=False)

@@ -52,3 +52,35 @@ def to_epoch_ms(dt: datetime) -> int:
 def from_epoch_ms(ms: int) -> datetime:
     """Return the UTC datetime for epoch milliseconds, the exact inverse of ``to_epoch_ms``."""
     return _EPOCH + timedelta(milliseconds=ms)
+
+
+def month_range(start: str, end: str) -> list[str]:
+    """List the ``YYYY-MM`` months from ``start`` to ``end``, both included.
+
+    An inverted range raises rather than returning nothing: a pipeline step that quietly does no
+    work looks exactly like one that finished.
+    """
+    first_year, first_month = _year_month(start)
+    last_year, last_month = _year_month(end)
+    first, last = first_year * 12 + first_month - 1, last_year * 12 + last_month - 1
+    if last < first:
+        raise ValueError(f"month range is inverted: {start} to {end}")
+    return [f"{index // 12:04d}-{index % 12 + 1:02d}" for index in range(first, last + 1)]
+
+
+def month_start(month: str) -> datetime:
+    """Return the first instant of a ``YYYY-MM`` month in UTC."""
+    year, number = _year_month(month)
+    return datetime(year, number, 1, tzinfo=UTC)
+
+
+def next_month_start(month: str) -> datetime:
+    """Return the first instant after a ``YYYY-MM`` month in UTC."""
+    year, number = _year_month(month)
+    return datetime(year + number // 12, number % 12 + 1, 1, tzinfo=UTC)
+
+
+def _year_month(text: str) -> tuple[int, int]:
+    """Parse ``YYYY-MM``; raise ``ValueError`` on anything else."""
+    parsed = datetime.strptime(text, "%Y-%m")
+    return parsed.year, parsed.month

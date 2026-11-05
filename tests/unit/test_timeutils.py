@@ -10,6 +10,9 @@ from hypothesis import strategies as st
 from cascade.common.timeutils import (
     ensure_utc,
     from_epoch_ms,
+    month_range,
+    month_start,
+    next_month_start,
     parse_utc,
     to_epoch_ms,
     to_iso_utc,
@@ -147,3 +150,24 @@ def test_epoch_ms_round_trip_from_integers(ms: int) -> None:
 def test_epoch_ms_round_trip_from_datetimes(instant: datetime, offset: timezone) -> None:
     whole_ms = instant.replace(microsecond=instant.microsecond // 1000 * 1000)
     assert from_epoch_ms(to_epoch_ms(whole_ms.astimezone(offset))) == whole_ms
+
+
+def test_month_range_includes_both_ends_and_crosses_a_year() -> None:
+    assert month_range("2025-11", "2026-02") == ["2025-11", "2025-12", "2026-01", "2026-02"]
+    assert month_range("2026-07", "2026-07") == ["2026-07"]
+
+
+def test_inverted_month_range_raises() -> None:
+    with pytest.raises(ValueError, match="inverted"):
+        month_range("2026-08", "2026-07")
+
+
+def test_malformed_month_raises() -> None:
+    with pytest.raises(ValueError):
+        month_range("2026-13", "2026-14")
+
+
+def test_month_boundaries_are_utc_and_cross_a_year() -> None:
+    assert month_start("2026-07") == datetime(2026, 7, 1, tzinfo=UTC)
+    assert next_month_start("2026-12") == datetime(2027, 1, 1, tzinfo=UTC)
+    assert next_month_start("2026-07") == datetime(2026, 8, 1, tzinfo=UTC)

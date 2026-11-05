@@ -181,7 +181,7 @@ with float32 and horizon sampling; reduce `training.max_rows` if needed.
 - Expected-output files for the worked propagation examples.
 
 ## 9. DVC
-- `dvc.yaml` stages: `ref_airports → ingest_bts → ingest_metar → normalize → validate →
+- `dvc.yaml` stages: `ingest_bts → ref_airports → ingest_metar → normalize → validate →
   build_events → backfill_features → stats → train → evaluate`, with `deps`, `outs` and `params`
   read from `configs/default.yaml` sections.
 - Remote: MinIO `s3://dvc` (`endpointurl http://localhost:9000`, credentials from env).
