@@ -71,4 +71,6 @@ The full precedence order is in [`docs/spec/08_infrastructure_ci_testing.md`](do
 ## Documentation
 
 Start with the specification at [`docs/spec/README.md`](docs/spec/README.md). Recorded decisions and
-deviations from it are in the project notes.
+deviations from it are in the project notes. Design decisions with their
+trade-offs are in [`docs/adr/`](docs/adr/); most are still `proposed` and get completed as they are
+implemented.

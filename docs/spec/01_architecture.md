@@ -99,7 +99,7 @@ flowchart LR
 | Messaging | `apache/kafka:4.3.1` (KRaft, single node) + `confluent-kafka` client | Kafka 4.x has no ZooKeeper |
 | OLTP store | Postgres 16 | DBs `cascade`, `mlflow`, `airflow` |
 | Online features | Redis 7 + Feast (≈0.65 in Aug 2026) | PushSource + file batch sources |
-| Object store | MinIO, frozen image `bitnamilegacy/minio:2025.7.23-debian-12-r5` (upstream images were withdrawn; see project notes) | MLflow artifacts, DVC remote, reports |
+| Object store | MinIO, frozen image `bitnamilegacy/minio:2025.7.23-debian-12-r5` (upstream images were withdrawn; see ADR-012) | MLflow artifacts, DVC remote, reports |
 | Tracking / registry | MLflow 3.x | aliases `champion`, `challenger`, `previous` |
 | Serving | BentoML 1.4.x (1.4.40 released 2026-10-23) | `@bentoml.service`, `@bentoml.api`, `bentoml build/containerize` |
 | Model | LightGBM 4.x, scikit-learn, Optuna | |
