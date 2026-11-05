@@ -1,13 +1,17 @@
 """Settings: precedence, typo rejection, secrets and agreement with the spec's config block."""
 
+import copy
+import json
 import os
+import pickle
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from cascade.common.config import Settings, get_settings, load_settings
 
@@ -369,6 +373,125 @@ def test_settings_are_frozen() -> None:
         settings.project = settings.project  # type: ignore[misc]
     with pytest.raises(ValidationError):
         settings.kafka.bootstrap_servers = "other"  # type: ignore[misc]
+
+
+def test_mapping_fields_cannot_be_changed() -> None:
+    settings = get_settings()
+    samples = settings.training.horizon_sampling
+    topics = settings.kafka.topics
+    with pytest.raises(TypeError):
+        samples["120"] = 0.0  # type: ignore[index]
+    with pytest.raises(TypeError):
+        del samples["120"]  # type: ignore[attr-defined]
+    with pytest.raises(TypeError):
+        topics["evil"] = topics["dlq.v1"]  # type: ignore[index]
+    for mutator in ("update", "pop", "popitem", "clear", "setdefault"):
+        assert not hasattr(samples, mutator)
+        assert not hasattr(topics, mutator)
+
+
+def test_a_consumer_cannot_change_the_config_hash_input() -> None:
+    settings = get_settings()
+    before = settings.hashable_dump()
+    with pytest.raises(TypeError):
+        settings.training.horizon_sampling["120"] = 0.0  # type: ignore[index]
+    # A dump is a copy, so editing one must not reach the cached settings either.
+    before_copy = copy.deepcopy(before)
+    before["training"]["horizon_sampling"]["120"] = 0.0
+    before["kafka"]["topics"].clear()
+    assert get_settings() is settings
+    assert settings.hashable_dump() == before_copy
+
+
+def test_nothing_mutable_is_reachable_from_the_settings() -> None:
+    def check(node: Any, path: str) -> None:
+        assert not isinstance(node, dict | list | set), f"{path} is a mutable {type(node).__name__}"
+        if isinstance(node, BaseModel):
+            for name in type(node).model_fields:
+                check(getattr(node, name), f"{path}.{name}")
+        elif isinstance(node, Mapping):
+            for key, value in node.items():
+                check(value, f"{path}[{key!r}]")
+        elif isinstance(node, tuple):
+            for index, value in enumerate(node):
+                check(value, f"{path}[{index}]")
+
+    check(load_settings(), "settings")
+
+
+def test_mapping_fields_read_and_compare_like_a_dict() -> None:
+    settings = load_settings()
+    samples = settings.training.horizon_sampling
+    assert samples == {"120": 1.0, "default": 0.35}
+    assert samples["120"] == 1.0
+    assert samples.get("missing", -1.0) == -1.0
+    assert list(samples) == ["120", "default"]
+    assert dict(samples.items()) == {"120": 1.0, "default": 0.35}
+    assert "120" in samples
+    assert len(samples) == 2
+    assert "'120': 1.0" in repr(settings.training)
+
+
+def test_dumps_give_plain_json_ready_dicts() -> None:
+    settings = load_settings()
+    for dump in (settings.model_dump(), settings.model_dump(mode="json")):
+        assert type(dump["training"]["horizon_sampling"]) is dict
+        assert type(dump["kafka"]["topics"]) is dict
+        assert type(dump["kafka"]["topics"]["dlq.v1"]) is dict
+    assert json.loads(settings.model_dump_json())["kafka"]["topics"]["predictions.v1"][
+        "partitions"
+    ] == (settings.kafka.topics["predictions.v1"].partitions)
+    # The planned config hash runs json.dumps on this, so it must hold only JSON types.
+    assert json.dumps(settings.hashable_dump(), sort_keys=True)
+
+
+def test_dumping_emits_no_serializer_warnings(recwarn: pytest.WarningsRecorder) -> None:
+    settings = load_settings()
+    settings.model_dump()
+    settings.model_dump(mode="json")
+    settings.model_dump_json()
+    settings.hashable_dump()
+    assert [str(warning.message) for warning in recwarn] == []
+
+
+def test_settings_survive_pickle_and_deepcopy() -> None:
+    # Worker processes receive settings by pickling; read-only fields must not break that.
+    settings = load_settings()
+    for clone in (
+        pickle.loads(pickle.dumps(settings)),
+        copy.deepcopy(settings),
+        settings.model_copy(deep=True),
+    ):
+        assert clone.hashable_dump() == settings.hashable_dump()
+        assert clone.kafka.topics["dlq.v1"] == settings.kafka.topics["dlq.v1"]
+        with pytest.raises(TypeError):
+            clone.training.horizon_sampling["120"] = 0.0
+
+
+def test_mapping_fields_still_take_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CASCADE__TRAINING__HORIZON_SAMPLING", '{"120": 0.5}')
+    monkeypatch.setenv(
+        "CASCADE__KAFKA__TOPICS", '{"x.v1": {"partitions": 2, "retention_hours": 3}}'
+    )
+    settings = load_settings()
+    assert settings.training.horizon_sampling == {"120": 0.5, "default": 0.35}
+    assert settings.kafka.topics["x.v1"].partitions == 2
+    assert settings.kafka.topics["dlq.v1"].partitions == 1
+    monkeypatch.delenv("CASCADE__TRAINING__HORIZON_SAMPLING")
+    monkeypatch.setenv("CASCADE__TRAINING__HORIZON_SAMPLING__DEFAULT", "0.9")
+    assert load_settings().training.horizon_sampling == {"120": 1.0, "default": 0.9}
+    overridden = load_settings(training={"horizon_sampling": {"60": 0.1}})
+    assert overridden.training.horizon_sampling["60"] == 0.1
+
+
+def test_mapping_values_are_still_validated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CASCADE__TRAINING__HORIZON_SAMPLING", '{"120": "not-a-number"}')
+    with pytest.raises(ValidationError):
+        load_settings()
+    monkeypatch.delenv("CASCADE__TRAINING__HORIZON_SAMPLING")
+    monkeypatch.setenv("CASCADE__KAFKA__TOPICS", '{"x.v1": {"partition": 2}}')
+    with pytest.raises(ValidationError):
+        load_settings()
 
 
 def test_default_paths_are_absolute_and_anchored_at_the_repo() -> None:

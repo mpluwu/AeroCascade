@@ -15,8 +15,9 @@ that safe:
   ``repr`` and from dumps, so a logged or hashed config can never carry them. Validation errors hide
   their input for the same reason: otherwise a misspelled ``CASCADE__POSTGRES__PASSWORD`` would
   print the password inside the error that reports the typo.
-* **Immutable.** Models are frozen and sequences are tuples, so one consumer cannot change the
-  cached instance behind the back of another.
+* **Immutable.** Models are frozen, sequences are tuples and mappings are read-only, so one consumer
+  cannot change the cached instance behind the back of another, or change the input of the config
+  hash (golden rule 5).
 
 Loading never changes ``os.environ``: the config file and ``.env`` are read as data, so importing
 this module has no effect on child processes or other libraries.
@@ -25,14 +26,25 @@ this module has no effect on child processes or other libraries.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    WrapSerializer,
+)
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -60,6 +72,43 @@ _TOOL_VARIABLES: dict[str, tuple[str, str]] = {
     "MLFLOW_TRACKING_URI": ("mlflow", "tracking_uri"),
     "MLFLOW_S3_ENDPOINT_URL": ("s3", "endpoint_url"),
 }
+
+_K = TypeVar("_K")
+_V = TypeVar("_V")
+
+
+class _FrozenDict(Mapping[_K, _V]):
+    """A dict that cannot be changed, because ``frozen=True`` only protects a model's attributes.
+
+    Without this, ``settings.kafka.topics["x"] = ...`` would edit the cached instance for the whole
+    process. ``types.MappingProxyType`` would be shorter, but it cannot be pickled or deep-copied,
+    which would stop ``Settings`` from reaching a worker process.
+    """
+
+    def __init__(self, items: Mapping[_K, _V]) -> None:
+        self._items = dict(items)
+
+    def __getitem__(self, key: _K) -> _V:
+        return self._items[key]
+
+    def __iter__(self) -> Iterator[_K]:
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __repr__(self) -> str:
+        return repr(self._items)
+
+
+def _serialize_as_dict(value: Mapping[Any, Any], serialize: SerializerFunctionWrapHandler) -> Any:
+    """Give pydantic's dict serializer a real dict, so dumps stay plain and JSON-ready."""
+    return serialize(dict(value))
+
+
+ReadOnlyMapping = Annotated[
+    Mapping[_K, _V], AfterValidator(_FrozenDict), WrapSerializer(_serialize_as_dict)
+]
 
 YearMonth = Annotated[str, StringConstraints(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
 
@@ -179,7 +228,7 @@ class TuningSettings(_Section):
 class TrainingSettings(_Section):
     """Training data sampling, model parameters and calibration."""
 
-    horizon_sampling: dict[str, float]
+    horizon_sampling: ReadOnlyMapping[str, float]
     max_rows: int
     float_dtype: Literal["float32", "float64"]
     categorical: tuple[str, ...]
@@ -255,7 +304,7 @@ class KafkaSettings(_Section):
     bootstrap_servers: str
     replication_factor: int
     admin_timeout_s: int
-    topics: dict[str, TopicSettings]
+    topics: ReadOnlyMapping[str, TopicSettings]
 
 
 class ScorerSettings(_Section):

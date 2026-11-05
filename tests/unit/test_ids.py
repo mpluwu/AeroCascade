@@ -10,6 +10,7 @@ import sys
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -73,18 +74,25 @@ def test_ids_follow_the_documented_formats() -> None:
 # --- flight_id input handling ---------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("flight_date", [date(2026, 7, 5), "2026-07-05", "20260705"])
+def test_flight_date_always_renders_as_yyyy_mm_dd(flight_date: date | str) -> None:
+    assert flight_id(flight_date, "UA", 1, "SFO", "ORD", "0100") == "2026-07-05_UA_1_SFO_ORD_0100"
+
+
 @pytest.mark.parametrize(
     "flight_date",
     [
-        date(2026, 7, 5),
-        "2026-07-05",
-        "20260705",
         datetime(2026, 7, 5, 23, 59),
-        datetime(2026, 7, 5, 23, 59, tzinfo=timezone(timedelta(hours=-7))),
+        datetime(2026, 7, 6, 2, 0, tzinfo=UTC),
+        datetime(2026, 7, 5, 19, 0, tzinfo=timezone(timedelta(hours=-7))),
+        pd.Timestamp("2026-07-05 23:59"),
+        pd.Timestamp("2026-07-06 02:00", tz="UTC"),
     ],
 )
-def test_flight_date_always_renders_as_yyyy_mm_dd(flight_date: date | str) -> None:
-    assert flight_id(flight_date, "UA", 1, "SFO", "ORD", "0100") == "2026-07-05_UA_1_SFO_ORD_0100"
+def test_a_datetime_is_not_a_flight_date(flight_date: datetime) -> None:
+    # One instant has two calendar dates in two zones, so a datetime could give one flight two ids.
+    with pytest.raises(ValueError, match="flight_date"):
+        flight_id(flight_date, "UA", 1, "SFO", "ORD", "0100")
 
 
 @pytest.mark.parametrize("bad", ["2026-07-05T10:00", "07/05/2026", "not a date", ""])
@@ -212,6 +220,8 @@ def test_flight_id_changes_with_every_field() -> None:
 
 def test_naive_times_are_rejected_in_every_id() -> None:
     naive = datetime(2026, 7, 15, 10, 0)
+    with pytest.raises(ValueError, match="naive"):
+        flight_id(naive, "UA", 1, "SFO", "ORD", "0100")
     with pytest.raises(ValueError, match="naive"):
         event_id("E", "K", naive)
     with pytest.raises(ValueError, match="naive"):

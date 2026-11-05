@@ -34,15 +34,22 @@ def flight_id(
     ``crs_dep_hhmm`` must be four digits. It is a string because an integer would lose the leading
     zero of ``0905``, which would give the same flight a second id. Only the digit count is checked,
     not the clock range, because BTS uses ``2400`` for midnight at the end of the day.
-    ``flight_date`` is the date as written (BTS's local date), so a datetime keeps its calendar date
-    with no zone conversion.
+
+    ``flight_date`` is BTS's local calendar date, as a ``date`` or an ISO string. A ``datetime`` is
+    refused, naive or aware, including a pandas ``Timestamp``. One instant falls on two calendar
+    dates in two zones, so taking the date from a datetime could give one flight a second id that
+    never matches the BTS one, and nothing would fail until rows stopped joining. A caller holding a
+    datetime has to say which date it means, for example with ``.date()``.
     """
     if not _HHMM.fullmatch(crs_dep_hhmm):
         raise ValueError(f"crs_dep_hhmm must be 4 digits, got {crs_dep_hhmm!r}")
+    if isinstance(flight_date, datetime):
+        raise ValueError(
+            f"flight_date must be a date or an ISO date string, not a naive or aware datetime, "
+            f"got {flight_date!r}"
+        )
     if isinstance(flight_date, str):
         flight_date = date.fromisoformat(flight_date)
-    elif isinstance(flight_date, datetime):
-        flight_date = flight_date.date()
     return f"{flight_date.isoformat()}_{carrier}_{flight_number}_{origin}_{dest}_{crs_dep_hhmm}"
 
 
