@@ -132,6 +132,27 @@ def ingest_bts(
             typer.echo(f"{month}: {result.rows} in-scope rows, cached zip: {result.from_cache}")
 
 
+@normalize_app.command("flights")
+def normalize_flights_command(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Turn filtered BTS months into processed flights with UTC times and OOOI."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.normalize.flights import normalize_month
+
+    configure_logging("normalize-flights")
+    settings = get_settings()
+    for month in _months(start, end):
+        report = normalize_month(settings, month)
+        typer.echo(
+            f"{month}: {report.rows_out}/{report.rows_in} rows kept, "
+            f"time consistency {report.time_consistency:.3%} "
+            f"(target {settings.validation.min_time_consistency:.1%})"
+        )
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.
