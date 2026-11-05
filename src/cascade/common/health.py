@@ -241,7 +241,7 @@ def check_postgres(settings: Settings) -> CheckResult:
         True,
         f"{len(DATABASES)} databases, {len(CASCADE_TABLES)} tables, session UTC; "
         f"{settings.postgres.readonly_user}: SELECT ok, INSERT refused, "
-        f"{' and '.join(_READONLY_REFUSED_DATABASES)} refused",
+        f"{', '.join(_READONLY_REFUSED_DATABASES)} refused",
     )
 
 
