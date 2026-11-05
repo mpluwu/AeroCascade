@@ -17,7 +17,7 @@ without the ``stream`` extra.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from datetime import timedelta
@@ -90,13 +90,19 @@ def new_admin(settings: Settings) -> Any:
 
 
 def _result(future: Future[Any], step: str, timeout_s: float) -> Any:
-    """Wait for one admin future, turning client errors into ``TopicError``."""
+    """Wait for one admin future, turning client errors into ``TopicError``.
+
+    A timeout has to be named here because its exception has no text of its own, so the message
+    would otherwise stop right after the step, with no cause.
+    """
     from confluent_kafka import KafkaException
 
     try:
         return future.result(timeout=timeout_s)
-    except (KafkaException, FutureTimeoutError) as error:
-        raise TopicError(f"{step}: {error or 'timed out'}") from error
+    except FutureTimeoutError as error:
+        raise TopicError(f"{step}: timed out") from error
+    except KafkaException as error:
+        raise TopicError(f"{step}: {error}") from error
 
 
 def _partition_counts(admin: Any, timeout_s: float) -> dict[str, int]:
@@ -181,7 +187,13 @@ def _raise_on_partition_mismatch(specs: Sequence[TopicSpec], counts: Mapping[str
 
 
 def _create_missing(admin: Any, missing: Sequence[TopicSpec], timeout_s: float) -> set[str]:
-    """Create topics and return the names another process created first."""
+    """Create topics and return the names another process created first.
+
+    Every result is collected before anything is raised. Stopping at the first failure would name
+    one error per startup, and leave the operator unable to tell which topics now exist. All the
+    requests went out together, so they also share one wait rather than one wait each, which a
+    stalled broker would turn into six times the limit.
+    """
     from confluent_kafka import KafkaError, KafkaException
     from confluent_kafka.admin import NewTopic
 
@@ -200,16 +212,24 @@ def _create_missing(admin: Any, missing: Sequence[TopicSpec], timeout_s: float) 
         operation_timeout=timeout_s,
         request_timeout=timeout_s,
     )
+    wait(futures.values(), timeout=timeout_s)
     raced: set[str] = set()
+    created: list[str] = []
+    failures: list[str] = []
     for name, future in futures.items():
         try:
-            future.result(timeout=timeout_s)
+            future.result(timeout=0)
         except KafkaException as error:
-            if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
-                raise TopicError(f"create {name}: {error}") from error
-            raced.add(name)
-        except FutureTimeoutError as error:
-            raise TopicError(f"create {name}: timed out") from error
+            if error.args[0].code() == KafkaError.TOPIC_ALREADY_EXISTS:
+                raced.add(name)
+            else:
+                failures.append(f"create {name}: {error}")
+        except FutureTimeoutError:
+            failures.append(f"create {name}: timed out")
+        else:
+            created.append(name)
+    if failures:
+        raise TopicError(f"{'; '.join(failures)}; created: {', '.join(created) or 'none'}")
     return raced
 
 

@@ -1,5 +1,6 @@
 """Topic specs and ``create_topics`` against a fake admin that behaves like the real client."""
 
+import time
 from collections.abc import Iterable
 from concurrent.futures import Future
 from types import SimpleNamespace
@@ -60,6 +61,7 @@ class FakeAdmin:
         self.create_error: dict[str, KafkaError] = {}
         self.appear_on_create: dict[str, tuple[int, int]] = {}
         self.unreachable = False
+        self.never_answers: set[str] = set()
 
     def list_topics(self, timeout: float) -> Any:
         if self.unreachable:
@@ -78,6 +80,9 @@ class FakeAdmin:
     ) -> dict[str, Future[Any]]:
         futures: dict[str, Future[Any]] = {}
         for topic in new_topics:
+            if "create" in self.never_answers:
+                futures[topic.topic] = Future()
+                continue
             if topic.topic in self.create_error:
                 self.topics.update(self.appear_on_create)
                 futures[topic.topic] = _done(
@@ -93,6 +98,8 @@ class FakeAdmin:
     def describe_configs(
         self, resources: Iterable[ConfigResource], request_timeout: float
     ) -> dict[ConfigResource, Future[Any]]:
+        if "describe" in self.never_answers:
+            return {resource: Future() for resource in resources}
         return {
             resource: _done(
                 {"retention.ms": ConfigEntry("retention.ms", str(self.topics[resource.name][1]))}
@@ -104,6 +111,8 @@ class FakeAdmin:
         self, resources: Iterable[ConfigResource], request_timeout: float
     ) -> dict[ConfigResource, Future[Any]]:
         futures: dict[ConfigResource, Future[Any]] = {}
+        if "alter" in self.never_answers:
+            return {resource: Future() for resource in resources}
         for resource in resources:
             entry = resource.incremental_configs[0]
             assert entry.name == "retention.ms"
@@ -212,6 +221,88 @@ def test_other_create_error_raises_a_topic_error() -> None:
     admin.create_error["replay.events.v1"] = KafkaError(KafkaError.INVALID_REPLICATION_FACTOR)
     with pytest.raises(TopicError, match=r"create replay\.events\.v1"):
         create_topics(settings_with_two_topics(), admin=admin)
+
+
+def settings_with_short_timeout() -> Settings:
+    """Return two-topic settings whose admin limit keeps a never-answered future short."""
+    settings = settings_with_two_topics()
+    kafka = settings.kafka.model_copy(update={"admin_timeout_s": 0.01})
+    return settings.model_copy(update={"kafka": kafka})
+
+
+def test_every_create_failure_and_every_created_topic_is_named() -> None:
+    # With one error per message, a broken config takes one startup cycle per mistake to fix, and
+    # the log says nothing about the topics that now exist.
+    settings = load_settings()
+    admin = FakeAdmin()
+    admin.create_error["scoring.requests.v1"] = KafkaError(KafkaError.INVALID_REPLICATION_FACTOR)
+    admin.create_error["live.metar.v1"] = KafkaError(KafkaError.POLICY_VIOLATION)
+    with pytest.raises(TopicError) as caught:
+        create_topics(settings, admin=admin)
+    message = str(caught.value)
+    assert "create scoring.requests.v1:" in message
+    assert "INVALID_REPLICATION_FACTOR" in message
+    assert "create live.metar.v1:" in message
+    assert "POLICY_VIOLATION" in message
+    assert "created: replay.events.v1, predictions.v1, dlq.v1, live.nas.v1" in message
+    assert sorted(admin.created) == ["dlq.v1", "live.nas.v1", "predictions.v1", "replay.events.v1"]
+
+
+def test_a_failure_with_nothing_created_says_so() -> None:
+    admin = FakeAdmin()
+    for name in TWO_TOPICS:
+        admin.create_error[name] = KafkaError(KafkaError.POLICY_VIOLATION)
+    with pytest.raises(TopicError, match="created: none"):
+        create_topics(settings_with_two_topics(), admin=admin)
+
+
+def test_create_that_never_answers_names_a_timeout_for_each_topic() -> None:
+    admin = FakeAdmin()
+    admin.never_answers.add("create")
+    with pytest.raises(TopicError) as caught:
+        create_topics(settings_with_short_timeout(), admin=admin)
+    assert "create replay.events.v1: timed out" in str(caught.value)
+    assert "create scoring.requests.v1: timed out" in str(caught.value)
+
+
+def test_unanswered_creates_share_one_wait() -> None:
+    # One wait per topic would make the six shipped topics take six times the limit.
+    settings = load_settings()
+    kafka = settings.kafka.model_copy(update={"admin_timeout_s": 0.2})
+    admin = FakeAdmin()
+    admin.never_answers.add("create")
+    started = time.monotonic()
+    with pytest.raises(TopicError):
+        create_topics(settings.model_copy(update={"kafka": kafka}), admin=admin)
+    assert time.monotonic() - started < 0.2 * 3
+
+
+def test_describe_that_never_answers_says_it_timed_out() -> None:
+    # A broker that accepts the connection and then stays silent. TimeoutError has no text of its
+    # own, so without the fallback the message ended right after the step.
+    admin = FakeAdmin({"replay.events.v1": (1, WEEK_MS)})
+    admin.never_answers.add("describe")
+    with pytest.raises(TopicError, match=r"^describe replay\.events\.v1: timed out$"):
+        list_topics(settings_with_short_timeout(), admin=admin)
+
+
+def test_retention_change_that_never_answers_says_it_timed_out() -> None:
+    admin = FakeAdmin({"replay.events.v1": (1, 1_000), "scoring.requests.v1": (6, DAY_MS)})
+    admin.never_answers.add("alter")
+    with pytest.raises(TopicError, match=r"^set retention of replay\.events\.v1: timed out$"):
+        create_topics(settings_with_short_timeout(), admin=admin)
+
+
+def test_a_kafka_error_keeps_its_own_text() -> None:
+    error = KafkaException(KafkaError(KafkaError._TRANSPORT))
+    admin = FakeAdmin({"replay.events.v1": (1, WEEK_MS)})
+    admin.describe_configs = lambda resources, request_timeout: {  # type: ignore[method-assign]
+        resource: _done(error=error) for resource in resources
+    }
+    with pytest.raises(TopicError) as caught:
+        list_topics(settings_with_two_topics(), admin=admin)
+    assert str(caught.value) == f"describe replay.events.v1: {error}"
+    assert caught.value.__cause__ is error
 
 
 def test_unreachable_broker_raises_a_topic_error() -> None:
