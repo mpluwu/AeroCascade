@@ -400,6 +400,7 @@ def test_hashable_dump_survives_a_move_between_laptop_and_container(
     monkeypatch.setenv("CASCADE__POSTGRES__HOST", "postgres")
     monkeypatch.setenv("CASCADE__PROJECT__DATA_DIR", "/data")
     monkeypatch.setenv("CASCADE__PROJECT__LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("CASCADE__HTTP__USER_AGENT", "only-the-laptop-has-this-in-its-dotenv/0.1")
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
     assert load_settings().hashable_dump() == laptop
 

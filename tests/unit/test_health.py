@@ -931,6 +931,29 @@ def test_check_core_output_is_only_the_table(broken_tracking_server: str) -> Non
     assert lines[-1] == "5 checks: 0 ok, 5 failed"
 
 
+def test_library_warnings_during_check_core_stay_out_of_the_table() -> None:
+    # Without logging set up, a library's WARNING reaches stderr through logging's last resort, and
+    # a Python warning prints there too, in the middle of the table.
+    code = """
+import logging, warnings
+from cascade.common import health
+def noisy(_settings):
+    logging.getLogger("some.library").warning("noise from a logger")
+    warnings.warn("noise from a warning")
+    return health.CheckResult("noisy", True, "fine")
+health.core_checks = lambda *, include_docker=True: {"noisy": noisy}
+from cascade.cli import app
+app(["check", "core"])
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert "noise" not in result.stdout
+    assert result.stdout.splitlines()[-1] == "1 checks: 1 ok, 0 failed"
+
+
 def test_mlflow_limits_do_not_outlive_the_check(
     monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:

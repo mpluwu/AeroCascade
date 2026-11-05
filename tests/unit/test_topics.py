@@ -1,5 +1,6 @@
 """Topic specs and ``create_topics`` against a fake admin that behaves like the real client."""
 
+import threading
 import time
 from collections.abc import Iterable
 from concurrent.futures import Future
@@ -263,6 +264,24 @@ def test_create_that_never_answers_names_a_timeout_for_each_topic() -> None:
         create_topics(settings_with_short_timeout(), admin=admin)
     assert "create replay.events.v1: timed out" in str(caught.value)
     assert "create scoring.requests.v1: timed out" in str(caught.value)
+
+
+def test_creates_that_answer_within_the_limit_succeed() -> None:
+    # A broker takes a moment to answer. Reading the futures with no wait would call these failed.
+    class SlowAdmin(FakeAdmin):
+        def create_topics(
+            self, new_topics: Iterable[NewTopic], operation_timeout: float, request_timeout: float
+        ) -> dict[str, Future[Any]]:
+            futures: dict[str, Future[Any]] = {}
+            for topic in new_topics:
+                self.topics[topic.topic] = (topic.num_partitions, int(topic.config["retention.ms"]))
+                future: Future[Any] = Future()
+                threading.Timer(0.05, future.set_result, [None]).start()
+                futures[topic.topic] = future
+            return futures
+
+    results = create_topics(settings_with_two_topics(), admin=SlowAdmin())
+    assert {result.action for result in results} == {"created"}
 
 
 def test_unanswered_creates_share_one_wait() -> None:
