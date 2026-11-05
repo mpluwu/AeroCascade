@@ -92,7 +92,8 @@ differs, re-ingest that month, bump the data version (DVC) and log it in project
    networks used by the carrier (e.g. `PR_ASOS`, `VI_ASOS`, `GU_ASOS`, verify names), GET
    `https://mesonet.agron.iastate.edu/geojson/network/{NETWORK}.geojson`; read
    `features[].properties.sid` and the geometry. Cache as `data/reference/iem_stations.parquet`.
-3. Mapping rule: `sid == LID` (or IATA), else the nearest IEM station within 15 km (haversine),
+3. Mapping rule: `sid` equals the airport's LID, IATA or ICAO code (the AK, HI, PR, VI and GU
+   networks use ICAO ids such as `TJSJ`), else the nearest IEM station within 15 km (haversine),
    else unmapped → `data/reference/unmapped_stations.csv`, weather features NaN, warning.
    Manual overrides: `configs/station_overrides.yaml`.
 4. Acceptance: ≥ 98% of in-scope flights have both origin and destination mapped; every airport
@@ -100,12 +101,13 @@ differs, re-ingest that month, bump the data version (DVC) and log it in project
 
 ## 5. IEM ASOS / METAR (P0)
 Endpoint: `https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py`.
-Parameters used by IEM's own example script (`scripts/asos/iem_scraper_example.py` in the
-`akrherz/iem` repo): `station`, `data=all`, `tz=Etc/UTC`, `format=comma`, `latlon=yes`,
-`year1, month1, day1, year2, month2, day2`. Other parameters exist (e.g. missing-value and
-report-type options): read `asos.py?help` before using any of them. Never pass undocumented
-parameters.
-- Unit of download: one station × one calendar year (end date = Jan 1 of the next year).
+Parameters: `station`, `data=all`, `tz=Etc/UTC`, `format=onlycomma`, `latlon=yes`,
+`report_type=3&report_type=4`, `year1, month1, day1, year2, month2, day2`.
+`report_type` is mandatory here: the default also returns 5-minute HFMETAR rows, which mostly lack
+temperature and often wind (SFO 2025: 114,610 rows vs 10,152). Read `asos.py?help` before using
+any other parameter. Never pass undocumented parameters.
+- Unit of download: one station × one calendar year (end date = Jan 1 of the next year). A cached
+  file whose last observation is earlier than the requested end (current year) is re-fetched.
 - Expected columns with `data=all` (verify against the first real response; the parser must be
   header-driven): `station, valid, lon, lat, tmpf, dwpf, relh, drct, sknt, p01i, alti, mslp,
   vsby, gust, skyc1..skyc4, skyl1..skyl4, wxcodes, ice_accretion_1hr, ice_accretion_3hr,

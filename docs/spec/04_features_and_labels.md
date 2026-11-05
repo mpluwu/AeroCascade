@@ -86,6 +86,11 @@ tail_number, sched_dep_utc, max_source_time, feature_schema_version`.
 otherwise leg j+1 starts a new chain. A cancelled or diverted leg breaks the chain for the
 legs after it. A missing tail number means no chain (first leg). Chains may cross midnight.
 
+**Lookback.** Only earlier legs with `sched_dep >= sched_dep_k - rotation.chain_lookback_hours`
+count for leg k (projection and `upstream_*` features). Chains otherwise run for days (in 2026-07,
+28% of legs had a chain older than 48 h), which would make these features depend on how much
+history the engine holds and break batch/stream parity.
+
 **Helpers (monthly statistics, §8).** `min_turn(o)` = clip(q`min_turn_quantile` of actual turns
 at airport o over the previous 12 months, restricted to consecutive legs whose outbound left
 ≥ 15 min late, to `min_turn_bounds_min`); fallback `min_turn_default_min`.
@@ -111,7 +116,8 @@ prop_delay_est_min = 0 if A_prev is None else max(0, A_prev - slack_k)
 **Worked example 1** (unit test). T = 10:00. Leg 1: sched 07:00–08:30, OUT 07:40, IN 09:05
 (arrival delay 35, available 09:05 ≤ T) → A₁ = 35. Leg 2 = k: sched dep 09:15, turn 45,
 min_turn 35 → slack 10 → `prop_delay_est_min = 25`, `inbound_status = 3`,
-`inbound_arr_overdue_min = 0`.
+`inbound_arr_overdue_min = 0`. T is after leg 2's scheduled departure, so this example tests the
+pure projection function only; the engine-level test uses T = 09:10 (same results).
 
 **Worked example 2** (unit test). T = 08:00. Leg 1: sched 06:00–07:30, OUT 06:50 (dep delay 50),
 pad 8, not arrived → A₁ = max(50 − 8, 30) = 42. Leg 2: sched 08:10–09:40, not departed, turn 40,
@@ -125,14 +131,16 @@ delays (ADR-010, chapter 10).
 ## 6. Weather derivations
 - **Latest observation:** the most recent METAR at the station with `available_at ≤ T`. If its
   age exceeds `metar_max_age_min`, all weather features except `*_metar_age_min` are NaN.
-- **Ceiling:** lowest base among layers with cover in {BKN, OVC, VV}; none → `ceiling_cap_ft`.
+- **Ceiling:** lowest base among layers with cover in {BKN, OVC, VV}, capped at `ceiling_cap_ft`;
+  sky reported but no such layer → `ceiling_cap_ft`; all sky fields missing → NaN.
 - **Flight category** (AWC/FAA definitions), ordinal VFR 0, MVFR 1, IFR 2, LIFR 3:
   LIFR if ceiling < 500 ft or vis < 1 SM; IFR if 500 ≤ ceiling < 1000 ft or 1 ≤ vis < 3 SM;
   MVFR if 1000 ≤ ceiling ≤ 3000 ft or 3 ≤ vis ≤ 5 SM; otherwise VFR.
 - **Weather flags** from space-separated `wx_codes` tokens (intensity/proximity prefixes `-`, `+`,
   `VC` stripped first): `wx_ts` token contains `TS`; `wx_fog` contains `FG`; `wx_snow` contains
   any of `SN, SG, PL, GS`; `wx_freezing` starts with `FZ` or contains `PL`; `wx_rain` contains
-  `RA`, `DZ` or `SH` and is not snow. Each rule has unit tests.
+  `RA`, `DZ` or `SH` and is not snow. Missing `wx_codes` on a routine or special report means no
+  significant weather (flags 0, not NaN). Each rule has unit tests.
 - `dewpt_spread_c = temp_c − dewpoint_c` (fog precursor).
 - 3-hour features over observations with `available_at ∈ (T − 3h, T]`: min visibility, min
   ceiling, max flight category.
@@ -149,12 +157,14 @@ delays (ADR-010, chapter 10).
 | `o_sched_deps_next_60m` | scheduled, not cancelled departures from origin with sched_dep in (T, T+60] |
 | `o_overdue_deps_now` | flights from origin with sched_dep in (T−120, T] without OUT or CANCELLED by T |
 | `d_arr_delay_mean_60m` | mean `arr_delay_min` of IN events at destination in (T−60, T] |
-| `d_overdue_arrs_now` | flights to destination with sched_arr in (T−120, T] not yet IN by T |
+| `d_overdue_arrs_now` | flights to destination with sched_arr in (T−120, T] not yet IN and not known cancelled or diverted by T |
 | `d_sched_arrs_next_60m` | scheduled arrivals at destination in (T, T+60] |
 P1: compute congestion from all reporting carriers (larger event log) and compare by ablation.
 
 ## 8. Historical statistics (batch job `cascade features stats`)
-For each month M, use only flights with sched_dep in [M − 12 months, M):
+For each month M, use only flights with sched_dep in [M − 12 months, M) whose source event
+(`FLIGHT_OUT` for delay rates, `FLIGHT_IN` for padding and turn times) has `available_at` before M.
+BTS months from `scope.stats_start` up to `scope.data_start` are ingested for these statistics only:
 - `route_del15_rate_12m` (route = carrier|origin|dest), `route_dep_delay_p75_12m`,
   `origin_hour_del15_rate_12m` (origin × local departure hour), `route_padding_min`,
   `origin_min_turn_min`.
@@ -191,7 +201,8 @@ For each month M, use only flights with sched_dep in [M − 12 months, M):
   - `airport_state` (entity airport): the C and D feature groups without prefix (e.g. `vis_sm`,
     `fltcat`, `dep_delay_mean_60m`). PushSource `airport_state_push` with a FileSource batch
     source `data/features/airport_state/*.parquet`; ttl 3 h.
-  - `route_stats`, `origin_hour_stats`: FileSource over `data/features/stats/...`; ttl 62 days;
+  - `route_stats`, `origin_hour_stats`, `airport_stats` (entity airport: `origin_min_turn_min`):
+    FileSource over `data/features/stats/...`; ttl 62 days;
     loaded with `feast materialize-incremental` after `make stats`.
 - Two configs with the same definitions: `feature_store.sim.yaml` (project `cascade_sim`, Redis
   db 0) and `feature_store.live.yaml` (project `cascade_live`, Redis db 1).

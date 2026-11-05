@@ -110,7 +110,7 @@ within 60 s. Documented in `docs/runbook.md`.
 
 | DAG | Schedule | Tasks |
 |---|---|---|
-| `cascade_ingest_bts_monthly` | daily 05:17 UTC | check_new_month (short-circuit) → download → validate → normalize → build_events → backfill_features → refresh_stats → trigger `cascade_train_challenger` |
+| `cascade_ingest_bts_monthly` | daily 05:17 UTC | check_new_month (short-circuit) → download (BTS + METAR refresh) → validate → normalize → build_events → backfill_features → refresh_stats → trigger `cascade_train_challenger` |
 | `cascade_train_challenger` | triggered | build_dataset(cutoff) → train → evaluate → register as challenger → trigger `cascade_evaluate_and_promote` |
 | `cascade_evaluate_and_promote` | triggered | gate → promote or keep → notify (alerts table) |
 | `cascade_retrain_on_alert` | triggered via REST | same as train_challenger with `conf.cutoff` |

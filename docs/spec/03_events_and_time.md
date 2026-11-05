@@ -42,10 +42,10 @@ class EventEnvelope(BaseModel):
 | event_type | entity_key | payload (main fields) | event_time | available_at |
 |---|---|---|---|---|
 | `FLIGHT_SCHEDULED` | tail (or flight_id if tail missing) | flight_id, carrier, flight_number, tail_number, origin, dest, sched_dep_utc, sched_arr_utc, sched_block_min, distance_mi, flight_date_local | sched_dep − lead | sched_dep − `schedule_lead_hours` |
-| `FLIGHT_OUT` | tail | flight_id, act_out_utc, dep_delay_min, dep_delay_minutes, del15 | act_out | act_out |
+| `FLIGHT_OUT` | tail | flight_id, origin, dest, act_out_utc, dep_delay_min, dep_delay_minutes, del15 | act_out | act_out |
 | `FLIGHT_OFF` | tail | flight_id, act_off_utc | act_off | act_off |
 | `FLIGHT_ON` | tail | flight_id, act_on_utc | act_on | act_on |
-| `FLIGHT_IN` | tail | flight_id, act_in_utc, arr_delay_min | act_in | act_in |
+| `FLIGHT_IN` | tail | flight_id, origin, dest, act_in_utc, arr_delay_min | act_in | act_in |
 | `FLIGHT_CANCELLED` | tail / flight_id | flight_id, cancellation_code | sched_dep | sched_dep (`cancel_known_at`) |
 | `FLIGHT_DIVERTED` | tail | flight_id | sched_arr | sched_arr (`divert_known_at`) |
 | `METAR_OBSERVED` | station (IATA) | normalized METAR fields | obs_time | obs_time + `metar_latency_min` |

@@ -99,7 +99,7 @@ flowchart LR
 | Messaging | `apache/kafka:4.3.1` (KRaft, single node) + `confluent-kafka` client | Kafka 4.x has no ZooKeeper |
 | OLTP store | Postgres 16 | DBs `cascade`, `mlflow`, `airflow` |
 | Online features | Redis 7 + Feast (≈0.65 in Aug 2026) | PushSource + file batch sources |
-| Object store | MinIO (pin a release tag) | MLflow artifacts, DVC remote, reports |
+| Object store | MinIO, frozen image `bitnamilegacy/minio:2025.7.23-debian-12-r5` (upstream images were withdrawn; see project notes) | MLflow artifacts, DVC remote, reports |
 | Tracking / registry | MLflow 3.x | aliases `champion`, `challenger`, `previous` |
 | Serving | BentoML 1.4.x (1.4.40 released 2026-10-23) | `@bentoml.service`, `@bentoml.api`, `bentoml build/containerize` |
 | Model | LightGBM 4.x, scikit-learn, Optuna | |
@@ -148,6 +148,7 @@ scope:
   hubs: [SFO, ORD, DEN, EWR, IAH, IAD, LAX]
   data_start: "2023-01"
   data_end: "2026-08"          # extend when BTS publishes new months
+  stats_start: "2022-01"       # BTS only, statistics warm-up: no METAR, events or training rows
   sample_month: "2026-07"      # used by `make data-sample` and the walking skeleton
   exclude_airports: []
 
@@ -175,6 +176,7 @@ events:
 
 rotation:
   max_turn_hours: 12
+  chain_lookback_hours: 24     # earlier legs older than this are ignored (chapter 04 §5)
   min_turn_default_min: 35
   min_turn_bounds_min: [25, 60]
   min_turn_quantile: 0.10
@@ -247,7 +249,7 @@ monitoring:
 replay:
   topic: replay.events.v1
   default_speed: 300
-  warmup_hours: 30
+  warmup_hours: 48             # events.schedule_lead_hours + rotation.chain_lookback_hours
 
 kafka:
   bootstrap_servers: localhost:9092   # containers override with kafka:19092
@@ -273,7 +275,7 @@ dashboard:
   alert_budget_share: 0.10
 
 http:
-  user_agent: "cascade-mlops-course-project/0.1 (+https://github.com/<team>/cascade)"
+  user_agent: "cascade-mlops-course-project/0.1"   # add the repo URL once a public repo exists
   timeout_s: 300
   max_retries: 5
   iem_sleep_s: 1.5
@@ -293,7 +295,7 @@ live:                          # P1
 | kafka-init | core | app image (`cascade kafka create-topics`) | — | kafka |
 | postgres | core | postgres:16 (+ `infra/sql`) | 5432 | — |
 | redis | core | redis:7 | 6379 | — |
-| minio, minio-init | core | minio/minio, minio/mc (pinned) | 9000, 9001 | — |
+| minio, minio-init | core | bitnamilegacy/minio (pinned, frozen; chapter 01 §4) | 9000, 9001 | — |
 | mlflow | core | `infra/docker/mlflow.Dockerfile` | 5000 | postgres, minio |
 | bento | stream | `bentoml containerize` or `infra/docker/bento.Dockerfile` | 3000 | mlflow, redis |
 | processor | stream | app image `[stream]` | 8001 (metrics) | kafka, redis |

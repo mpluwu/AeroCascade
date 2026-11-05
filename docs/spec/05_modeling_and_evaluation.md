@@ -26,7 +26,9 @@
   horizon has fewer than 1,000 positives, compare against Platt scaling and keep the better one
   on validation. Report reliability diagrams before and after.
 - **Quantile models:** LightGBM `objective=quantile`, `alpha ∈ {0.5, 0.9}`, target
-  `y_dep_delay_min`, same monotone constraints. Report pinball loss and q90 coverage (target ≈ 0.9).
+  `y_dep_delay_min`, no monotone constraints (LightGBM rejects them for this objective). At predict
+  time enforce `q50 >= 0` and `q90 = max(q50, q90)`. Report pinball loss, q90 coverage (target ≈ 0.9)
+  and the crossing rate.
 - **Tuning (Optuna TPE):** ≤ `n_trials` trials or `timeout_min`; objective PR-AUC at h=120 on
   validation; space `num_leaves [31, 255]`, `min_data_in_leaf [50, 1000]`, `learning_rate
   [0.02, 0.1]`, `feature_fraction [0.6, 1.0]`, `lambda_l2 [0, 10]`, optional `scale_pos_weight
