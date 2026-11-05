@@ -1,11 +1,15 @@
 """``scripts/init_env.py``: run as the real script, because what it prints matters as much."""
 
 import base64
+import importlib.util
 import re
+import secrets
 import stat
 import subprocess
 import sys
+import uuid
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -104,6 +108,40 @@ def test_ties_hold_whatever_the_order_in_the_template(tmp_path: Path) -> None:
     values = read_env(tmp_path / "out")
     assert values["AWS_ACCESS_KEY_ID"] == "boss"
     assert values["AWS_SECRET_ACCESS_KEY"] == values["MINIO_ROOT_PASSWORD"]
+
+
+@pytest.fixture
+def init_env() -> ModuleType:
+    """Load the script as a module, to reach its generators; nothing here writes a file."""
+    spec = importlib.util.spec_from_file_location("init_env_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_token_with_a_leading_dash_is_drawn_again(
+    init_env: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Random output would hit this only about 1 run in 10, so the draw is scripted.
+    draws = iter(["-reads-as-an-option", "--also-an-option", "good-token"])
+    monkeypatch.setattr(secrets, "token_urlsafe", lambda _bytes: next(draws))
+    assert init_env._token() == "good-token"
+
+
+def test_a_cluster_id_with_a_leading_dash_is_drawn_again(
+    init_env: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 0xF8 is 111110xx in binary, and 62 is "-" in base64url. Random output would hit it about 1 run
+    # in 64, so the draw is scripted.
+    dash_first = uuid.UUID(bytes=b"\xf8" + b"\x00" * 15)
+    good = uuid.UUID(bytes=b"\x00" * 15 + b"\x01")
+    draws = iter([dash_first, good])
+    monkeypatch.setattr(uuid, "uuid4", lambda: next(draws))
+    assert base64.urlsafe_b64encode(dash_first.bytes).startswith(b"-")
+    cluster_id = init_env._cluster_id()
+    assert cluster_id == base64.urlsafe_b64encode(good.bytes).decode().rstrip("=")
+    assert not cluster_id.startswith("-")
 
 
 def test_cluster_id_is_a_22_character_base64url_uuid(
