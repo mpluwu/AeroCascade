@@ -40,10 +40,20 @@ make down         # stops and removes the containers; volumes stay, so data is k
 ```
 
 `make up-core` generates `.env` on first use (`make env` does only that step). It holds a random
-value for every secret, is git-ignored, has mode 600, and is never overwritten. Volumes stay tied to
-the credentials they were created with, so keep the file: if you delete it, also delete the volumes
-with `docker compose --profile core down -v`, which erases all local Postgres, Kafka, Redis and MinIO
-data. To see or change a value, open the file; no command prints it.
+value for every secret, is git-ignored and has mode 600. `make env` never changes a value in it; after
+a pull it only adds variables that are new in `.env.example`. No command prints a value.
+
+Volumes stay tied to the credentials they were created with, and every clone on a machine shares them
+because the compose project name is fixed. So keep `.env`:
+
+- If it is gone and volumes exist, `make env` and `make up-core` refuse to generate a new one. Restore
+  the old file, or erase all local Postgres, Kafka, Redis and MinIO data on purpose with `make down`
+  and `docker volume rm cascade_postgres-data cascade_kafka-data cascade_minio-data cascade_redis-data`.
+- To change a password, change it in the service first (for Postgres, `ALTER ROLE`), then in `.env`.
+  Editing `.env` alone locks the stack out. `AWS_*` must keep matching `MINIO_ROOT_*`, and
+  `KAFKA_CLUSTER_ID` must never change.
+- If Postgres stays unhealthy on `make up-core`, one of its init scripts failed on first boot, and it
+  will not run them again. Fix the cause (`make logs SERVICE=postgres`), then recreate that volume.
 
 | Service | Address (localhost only) | Notes |
 |---|---|---|
@@ -55,7 +65,11 @@ data. To see or change a value, open the file; no command prints it.
 
 If something on your machine already holds port 5432, such as a native Postgres on Windows (Docker
 Desktop publishes through the Windows host), set `CASCADE__POSTGRES__PORT` in `.env`. Compose and the
-host-side tools both read that one variable.
+host-side tools both read that one variable. The other host ports are fixed in `docker-compose.yml`:
+a `CASCADE__` override for them (`CASCADE__REDIS__PORT`, say) moves only the client, not the service.
+
+Compose lets a variable exported in your shell beat `.env`. An exported `POSTGRES_*` therefore changes
+what the containers get, and on a first boot it ties the volume to that value.
 
 `make test-integration` runs the real checks against the running stack. `make test` never needs
 docker.
@@ -66,7 +80,7 @@ Every setting lives in [`configs/default.yaml`](configs/default.yaml). Override 
 `CASCADE__SECTION__KEY=value`, for example `CASCADE__KAFKA__BOOTSTRAP_SERVERS=kafka:19092` or, as
 JSON, `CASCADE__SCOPE__CARRIERS='["UA","DL"]'`. A misspelled `CASCADE__` section or key raises an
 error, unless its value is empty: an empty value counts as unset.
-Credentials never go in the YAML: copy `.env.example` to `.env` (git-ignored) and replace the values.
+Credentials never go in the YAML: they live in `.env`, which `make env` generates.
 The full precedence order is in [`docs/spec/08_infrastructure_ci_testing.md`](docs/spec/08_infrastructure_ci_testing.md) §3.
 
 ## Documentation

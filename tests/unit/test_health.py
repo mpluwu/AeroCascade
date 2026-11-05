@@ -452,6 +452,7 @@ class FakePostgres:
         self.insert_error: psycopg.Error | None = None
         self.inserted = False
         self.mlflow_error: str | None = 'permission denied for database "mlflow"'
+        self.other_refused = {"airflow", "postgres"}
 
     @contextmanager
     def connect(
@@ -459,6 +460,8 @@ class FakePostgres:
     ) -> Iterator[FakeConnection]:
         if database == "mlflow" and readonly and self.mlflow_error is not None:
             raise health.DatabaseConnectionError(self.mlflow_error)
+        if database in self.other_refused and readonly:
+            raise health.DatabaseConnectionError(f'permission denied for database "{database}"')
         yield FakeConnection(self, readonly)
 
 
@@ -495,6 +498,16 @@ def test_check_postgres_fails_if_the_readonly_user_can_reach_mlflow(
     result = health.check_postgres(settings)
     assert result.ok is False
     assert "could connect to mlflow" in result.detail
+
+
+@pytest.mark.parametrize("database", ["airflow", "postgres"])
+def test_check_postgres_fails_if_the_readonly_user_can_reach_another_database(
+    postgres: FakePostgres, settings: Settings, database: str
+) -> None:
+    postgres.other_refused.remove(database)
+    result = health.check_postgres(settings)
+    assert result.ok is False
+    assert f"could connect to {database}" in result.detail
 
 
 @pytest.mark.parametrize(

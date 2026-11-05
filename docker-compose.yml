@@ -29,9 +29,15 @@ services:
       # stays empty and every topic is lost when the container is recreated.
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       # The image reads CLUSTER_ID, and refuses to format storage unless it is a base64url UUID.
-      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?run make env to create .env}
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?run make env}
     volumes:
       - kafka-data:/var/lib/kafka/data
+    # The image declares these as VOLUMEs too. Left unmapped, each one gets a new anonymous volume every
+    # time the container is recreated, and those pile up because `make down` keeps volumes. They hold
+    # nothing here, so an empty tmpfs satisfies the image and leaves nothing behind.
+    tmpfs:
+      - /etc/kafka/secrets
+      - /mnt/shared/config
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
@@ -66,17 +72,20 @@ services:
     ports: ["127.0.0.1:${CASCADE__POSTGRES__PORT:-5432}:5432"]
     environment:
       POSTGRES_DB: cascade
-      POSTGRES_USER: ${POSTGRES_USER:?run make env to create .env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env to create .env}
-      POSTGRES_READONLY_USER: ${POSTGRES_READONLY_USER:?run make env to create .env}
-      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?run make env to create .env}
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+      POSTGRES_READONLY_USER: ${POSTGRES_READONLY_USER:?run make env}
+      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?run make env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/sql:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      # -h 127.0.0.1 matters. The entrypoint runs init scripts on a temporary server that listens on
-      # the unix socket only, so a plain pg_isready says "ready" while they are still running.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      # Healthy means the init scripts all finished, not only that a server answers. If one fails on
+      # first boot, the restart policy starts the server again and the entrypoint skips init for good,
+      # because the data directory now exists, so pg_isready alone would report a database with no
+      # schema as healthy. infra/sql/999_init_complete.sql writes this marker last. -h 127.0.0.1
+      # matters as well: during init a temporary server listens on the unix socket only.
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc \"SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()\" | grep -qx cascade-init-complete"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -91,7 +100,8 @@ services:
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # -e makes an error reply (LOADING, MISCONF) a failure; plain `redis-cli ping` exits 0 on those.
+      test: ["CMD", "redis-cli", "-e", "ping"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -105,10 +115,12 @@ services:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make env to create .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make env to create .env}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make env}
     volumes:
       - minio-data:/bitnami/minio/data
+    tmpfs:
+      - /certs   # a VOLUME in the image; see the note on kafka above
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:9000/minio/health/live"]
       interval: 5s
@@ -134,7 +146,11 @@ services:
       - local/dvc
       - local/reports
     environment:
-      MC_HOST_local: http://${MINIO_ROOT_USER:?run make env to create .env}:${MINIO_ROOT_PASSWORD:?run make env to create .env}@minio:9000
+      MC_HOST_local: http://${MINIO_ROOT_USER:?run make env}:${MINIO_ROOT_PASSWORD:?run make env}@minio:9000
+    tmpfs:
+      # VOLUMEs in the image, unused by this one mc call; see the note on kafka above.
+      - /bitnami/minio/data
+      - /certs
     depends_on:
       minio:
         condition: service_healthy
@@ -160,13 +176,15 @@ services:
       - --artifacts-destination=s3://mlflow-artifacts
       - --allowed-hosts=mlflow:5000,localhost:5000,127.0.0.1:5000
     environment:
-      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://${POSTGRES_USER:?run make env to create .env}:${POSTGRES_PASSWORD:?run make env to create .env}@postgres:5432/mlflow
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/mlflow
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       # Runs and artifacts do not use the server's job runner. It serves GenAI features Cascade does
       # not have, and it costs about 1.5 GiB of idle memory (measured; see project notes).
       MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?run make env to create .env}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?run make env to create .env}
+      # From the MinIO variables, not the AWS_* ones: compose lets a shell variable beat .env, so a real
+      # AWS key exported in a terminal would reach this container, which MinIO would then refuse anyway.
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?run make env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?run make env}
     depends_on:
       postgres:
         condition: service_healthy

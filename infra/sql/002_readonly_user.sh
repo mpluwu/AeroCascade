@@ -26,7 +26,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA cascade
   GRANT SELECT ON TABLES TO :"readonly_user";
 
 -- Every role may connect to every database by default. Revoking from PUBLIC keeps the read-only role
--- out of the MLflow and Airflow databases; their owner is a superuser and is not affected.
+-- out of the MLflow, Airflow and maintenance databases; the owner is a superuser and is not affected.
 REVOKE CONNECT ON DATABASE mlflow FROM PUBLIC;
 REVOKE CONNECT ON DATABASE airflow FROM PUBLIC;
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 SQL

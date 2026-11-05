@@ -35,9 +35,11 @@ you pin, and set a fixed `CLUSTER_ID`):
       retries: 12
 ```
 - `postgres`: mounts `infra/sql/` into `/docker-entrypoint-initdb.d/` (creates `mlflow`,
-  `airflow`, `cascade` DBs and the cascade schema) plus a read-only Grafana user. The healthcheck is
-  `pg_isready -h 127.0.0.1`: init scripts run on a temporary server on the unix socket only, so
-  without `-h` it reports ready too early.
+  `airflow`, `cascade` DBs and the cascade schema) plus a read-only Grafana user. The healthcheck asks
+  over TCP for a marker that `999_init_complete.sql` writes last. A failed init script would otherwise
+  go unnoticed: the restart policy starts the server again, the entrypoint skips init for good because
+  the data directory exists, and `pg_isready` reports a database with no schema as ready. TCP matters
+  too, since init scripts run on a temporary server on the unix socket only.
 - `minio-init`: creates buckets `mlflow-artifacts`, `dvc`, `reports` with
   `mc --config-dir /tmp/.mc mb --ignore-existing ...`. Credentials come from `MC_HOST_local`, because
   `mc alias set` would show the password on a command line.
@@ -76,7 +78,6 @@ KAFKA_CLUSTER_ID=generate-once-and-keep
 CASCADE__KAFKA__BOOTSTRAP_SERVERS=localhost:9092
 CASCADE__POSTGRES__PORT=5432
 CASCADE__SCORER__BENTO_URL=http://localhost:3000
-CASCADE__HTTP__USER_AGENT=cascade-mlops-course-project/0.1
 CASCADE_API_KEY=change-me
 AIRFLOW_ADMIN_USER=admin
 AIRFLOW_ADMIN_PASSWORD=change-me
@@ -86,7 +87,9 @@ Inside compose, services override hostnames (`kafka:19092`, `http://bento:3000`,
 `http://minio:9000`, `http://mlflow:5000`).
 
 `make env` runs `scripts/init_env.py`, which creates `.env` from this template with a random value
-for every placeholder, ties `AWS_*` to `MINIO_ROOT_*`, and never overwrites an existing file.
+for every placeholder and ties `AWS_*` to `MINIO_ROOT_*`. It never changes an existing value: on an
+existing file it only appends variables that are new in the template. It refuses to create a new file
+while the project's data volumes exist, since they stay tied to the secrets of the earlier one.
 `CASCADE__POSTGRES__PORT` is also what compose publishes on the host, so a machine with another
 Postgres on 5432 changes one line. Containers always use `postgres:5432`.
 
@@ -127,13 +130,15 @@ features | train | evaluate | registry | replay | stream | live | monitor | repo
 ## 5. Resource sizing (core measured, the others approximate; measure and update)
 | Profile set | Containers | RAM |
 |---|---|---|
-| core | kafka, postgres, redis, minio, mlflow | about 1.1 GiB at idle (measured below) |
+| core | kafka, postgres, redis, minio, mlflow | about 1.6 GiB at idle (measured below) |
 | + stream | bento, processor, scorer, label-sink, monitor, dashboard | +1.5–2 GB |
 | + observe | prometheus, grafana, alertmanager, kafka-exporter | +0.6 GB |
 | + airflow | airflow standalone | +1.5–2 GB (Airflow asks for ≥ 4 GB on its own docs; keep it optional) |
-Core, measured 2026-11-05 with `docker stats --no-stream`, highest of 6 samples over 60 s on an idle
-stack with no data loaded (Kafka and Postgres will grow with replay data):
-kafka 403 MiB, mlflow 610 MiB, minio 69 MiB, postgres 34 MiB, redis 4 MiB; 1.1 GiB in total. MLflow
+Core, measured 2026-11-05 with `docker stats --no-stream` on a stack idle for 7 hours with no data
+loaded: kafka 922 MiB, mlflow 629 MiB, minio 89 MiB, postgres 31 MiB, redis 4 MiB; about 1.6 GiB in
+total. Just after startup the same stack used about 1.1 GiB (kafka 403 MiB): Kafka's JVM runs with a
+1 GiB heap and grows towards it with no data at all, so plan for that figure. Postgres and MinIO will
+also grow with replay data. MLflow
 runs 2 uvicorn workers with its job runner off. With the job runner on it used 2.13 GiB, since
 `--workers` does not limit that part. Kafka uses about 30% of one core at idle (mean of the samples,
 peaks over 100%), mostly because its healthcheck starts a JVM every 10 s. Images: `cascade-mlflow`

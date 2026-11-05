@@ -45,6 +45,10 @@ RUN useradd --create-home --uid 1000 cascade
 COPY --from=build /app/.venv /app/.venv
 COPY configs /app/configs
 
+# Settings anchors data and reports paths at /app. /app is root's, so without these a worker writing to
+# them gets PermissionError, and a named volume mounted there would start out owned by root as well.
+RUN mkdir -p /app/data /app/reports && chown cascade /app/data /app/reports
+
 # A wheel in site-packages cannot find configs/ by searching upward, so the path is set explicitly.
 ENV PATH=/app/.venv/bin:$PATH \
     CASCADE_CONFIG_FILE=/app/configs/default.yaml

@@ -6,7 +6,11 @@ SHELL := bash
 UV_RUN := uv run --locked --all-extras
 
 COMPOSE_CORE := docker compose --profile core
-COMPOSE_ALL := docker compose --profile "*"
+# ps, logs and down start nothing, so they must work without .env and must never create it: a new .env
+# holds new secrets, and existing volumes stay tied to the old ones. The template only satisfies
+# compose's required-variable checks here; its placeholders reach no container.
+COMPOSE_ENV_FILE := $(if $(wildcard .env),,--env-file .env.example)
+COMPOSE_ALL := docker compose $(COMPOSE_ENV_FILE) --profile "*"
 CORE_LONG_RUNNING := kafka postgres redis minio mlflow
 CORE_INIT_JOBS := kafka-init minio-init
 # Long enough for a first start, which also runs MLflow's database migrations.
@@ -35,10 +39,11 @@ setup: ## Create the uv venv with all extras and install the pre-commit hooks
 	uv sync --locked --all-extras
 	$(UV_RUN) pre-commit install
 
-env: ## Create .env with random secrets; an existing file is kept
+env: ## Create .env with random secrets, or add new template variables to an existing one; values are kept
 	python3 scripts/init_env.py
 
-# A real file target: compose cannot start without it, and it is generated only when absent.
+# A real file target: compose cannot start without it. The script generates it only when it is absent,
+# and refuses if data volumes tied to an earlier .env still exist.
 .env:
 	python3 scripts/init_env.py
 
@@ -74,7 +79,9 @@ smoke: ## Run the whole pipeline on synthetic fixtures, no docker (T1.10)
 # own, and `compose wait` reports each job's real exit code, whenever the job finishes.
 up-core: .env ## Build and start the core services; exits 0 only when all are healthy and init jobs succeeded
 	$(COMPOSE_CORE) build
-	$(COMPOSE_CORE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(CORE_LONG_RUNNING)
+	@$(COMPOSE_CORE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(CORE_LONG_RUNNING) || { \
+		echo "make up-core: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
+		echo "A Postgres that stays unhealthy did not finish its init scripts: see README." >&2; exit 1; }
 	$(COMPOSE_CORE) up --detach kafka-init
 	@for job in $(CORE_INIT_JOBS); do \
 		timeout $(UP_TIMEOUT_S) $(COMPOSE_CORE) wait $$job >/dev/null 2>&1 || { \
@@ -96,13 +103,13 @@ up-tools: ## Start kafka-ui (T7.11)
 up-all: ## Start every profile (T5.4)
 	$(call not_implemented,T5.4)
 
-down: .env ## Stop and remove all compose services; volumes stay, so data is kept
+down: ## Stop and remove all compose services; volumes stay, so data is kept
 	$(COMPOSE_ALL) down
 
-ps: .env ## Show compose services, including finished init jobs
+ps: ## Show compose services, including finished init jobs
 	$(COMPOSE_ALL) ps --all
 
-logs: .env ## Follow one service's logs: make logs SERVICE=kafka
+logs: ## Follow one service's logs: make logs SERVICE=kafka
 	$(COMPOSE_ALL) logs --follow $(SERVICE)
 
 check-core: ## Prove the running core services work; exits 1 if any check fails

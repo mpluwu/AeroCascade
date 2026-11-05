@@ -245,9 +245,52 @@ def test_restart_policy() -> None:
 
 
 def test_postgres_health_means_the_real_tcp_server() -> None:
-    # Without -h, pg_isready says ready during the init scripts, on a temporary socket-only server.
-    assert "pg_isready -h 127.0.0.1" in " ".join(services()["postgres"]["healthcheck"]["test"])
+    # Without -h, a client reaches the temporary socket-only server used during the init scripts.
+    assert "psql -h 127.0.0.1" in " ".join(services()["postgres"]["healthcheck"]["test"])
     assert services()["postgres"]["environment"]["POSTGRES_DB"] == "cascade"
+
+
+def test_postgres_health_needs_the_marker_of_a_finished_init() -> None:
+    # After a failed init the restart policy starts a server that skips init for good, so a check
+    # that only asks "does it answer" would call a database with no schema healthy.
+    marker = re.search(
+        r"COMMENT ON DATABASE cascade IS '([\w-]+)';",
+        (SQL_DIR / "999_init_complete.sql").read_text(encoding="utf-8"),
+    )
+    assert marker is not None
+    health_test = " ".join(services()["postgres"]["healthcheck"]["test"])
+    assert f"grep -qx {marker.group(1)}" in health_test
+
+
+def test_redis_health_treats_an_error_reply_as_a_failure() -> None:
+    # Plain `redis-cli ping` exits 0 on LOADING and MISCONF.
+    assert services()["redis"]["healthcheck"]["test"] == ["CMD", "redis-cli", "-e", "ping"]
+
+
+# Every VOLUME declared by each image, read with `docker image inspect` on the pinned tags. An
+# unmapped one gets a new anonymous volume per container, and `make down` keeps them.
+IMAGE_VOLUME_PATHS = {
+    "kafka": {"/var/lib/kafka/data", "/etc/kafka/secrets", "/mnt/shared/config"},
+    "postgres": {"/var/lib/postgresql/data"},
+    "redis": {"/data"},
+    "minio": {"/bitnami/minio/data", "/certs"},
+    "minio-init": {"/bitnami/minio/data", "/certs"},
+}
+
+
+@pytest.mark.parametrize("service", sorted(IMAGE_VOLUME_PATHS))
+def test_no_image_volume_is_left_to_become_anonymous(service: str) -> None:
+    spec = services()[service]
+    mapped = {mount.split(":")[1] for mount in spec.get("volumes", [])}
+    mapped |= set(spec.get("tmpfs", []))
+    assert IMAGE_VOLUME_PATHS[service] <= mapped
+
+
+def test_app_image_lets_its_user_write_data_and_reports() -> None:
+    # Settings anchors both at /app, which root owns, so a worker would get PermissionError.
+    text = (DOCKER_DIR / "app.Dockerfile").read_text(encoding="utf-8")
+    assert "mkdir -p /app/data /app/reports && chown cascade /app/data /app/reports" in text
+    assert text.index("chown cascade") < text.index("USER cascade")
 
 
 def test_kafka_writes_to_the_mounted_volume() -> None:
@@ -342,9 +385,30 @@ def test_every_compose_variable_is_in_the_env_example() -> None:
 def test_compose_requires_its_secrets_with_a_clear_message() -> None:
     # ${VAR} alone gives an empty password; ${VAR:?hint} stops with an error that says what to do.
     text = COMPOSE_FILE.read_text(encoding="utf-8")
-    for name in ("POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "AWS_SECRET_ACCESS_KEY"):
+    for name in ("POSTGRES_PASSWORD", "POSTGRES_READONLY_PASSWORD", "MINIO_ROOT_PASSWORD"):
         assert f"${{{name}:?" in text
     assert not re.search(r"\$\{[A-Z_]*(PASSWORD|SECRET)[A-Z_]*\}", text)
+
+
+def test_mlflow_s3_credentials_come_from_minio_not_from_the_shell() -> None:
+    # Compose lets a shell variable beat .env, so an AWS key exported in a terminal must not be able
+    # to reach this container: it would be visible in docker inspect, and MinIO would refuse it.
+    environment = services()["mlflow"]["environment"]
+    assert environment["AWS_ACCESS_KEY_ID"].startswith("${MINIO_ROOT_USER:?")
+    assert environment["AWS_SECRET_ACCESS_KEY"].startswith("${MINIO_ROOT_PASSWORD:?")
+    used = {name for text in compose_strings(compose()) for name in VARIABLE.findall(text)}
+    assert not any(name.startswith("AWS_") for name in used)
+
+
+def test_the_compose_hint_names_a_command_that_fixes_it() -> None:
+    # `make env` adds a missing variable to an existing .env, so the hint is true in both cases.
+    hints = [
+        hint
+        for text in compose_strings(compose())
+        for hint in re.findall(r"\$\{[A-Z_]+:\?([^}]*)\}", text)
+    ]
+    assert hints
+    assert set(hints) == {"run make env"}
 
 
 def test_no_literal_secret_in_compose() -> None:
@@ -412,7 +476,9 @@ def test_extra_databases_are_created() -> None:
 def test_init_scripts_run_in_the_right_order() -> None:
     # The entrypoint runs them in name order, and the grants need the tables to exist.
     names = sorted(path.name for path in SQL_DIR.iterdir())
-    assert names == ["000_databases.sql", "001_cascade.sql", "002_readonly_user.sh"]
+    assert names[:3] == ["000_databases.sql", "001_cascade.sql", "002_readonly_user.sh"]
+    # The healthcheck's marker means "everything ran" only if its script is the last one.
+    assert names[-1] == "999_init_complete.sql"
 
 
 def test_readonly_script_is_executable_and_keeps_the_password_off_the_command_line() -> None:
@@ -432,3 +498,15 @@ def test_readonly_script_quotes_and_grants_what_it_should() -> None:
     assert """ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA cascade""" in text
     assert "REVOKE CONNECT ON DATABASE mlflow FROM PUBLIC;" in text
     assert "REVOKE CONNECT ON DATABASE airflow FROM PUBLIC;" in text
+    assert "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;" in text
+
+
+def test_read_only_targets_do_not_create_the_env_file() -> None:
+    # A new .env holds new secrets while volumes keep the old ones, so only the targets that start
+    # services may ever generate it.
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    for target in ("down", "ps", "logs"):
+        header = re.search(rf"^{target}:(.*)$", makefile, re.MULTILINE)
+        assert header is not None
+        assert ".env" not in header.group(1).split("##")[0], target
+    assert "--env-file .env.example" in makefile

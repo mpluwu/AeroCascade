@@ -49,6 +49,8 @@ from cascade.common.logs import scrub_text
 # What the core profile must contain. tests/unit/test_compose_policy.py keeps these equal to
 # docker-compose.yml and to the DDL, so neither can gain a service or a table without a check here.
 LONG_RUNNING_SERVICES = ("kafka", "postgres", "redis", "minio", "mlflow")
+# The read-only role stays inside the cascade database (infra/sql/002_readonly_user.sh).
+_READONLY_REFUSED_DATABASES = ("mlflow", "airflow", "postgres")
 INIT_JOBS = ("kafka-init", "minio-init")
 DATABASES = ("cascade", "mlflow", "airflow")
 CASCADE_TABLES = (
@@ -202,12 +204,13 @@ def _readonly_problems(settings: Settings) -> list[str]:
         else:
             problems.append("read-only user could INSERT")
         connection.rollback()
-    try:
-        with connect(settings.postgres, database="mlflow", readonly=True):
-            problems.append("read-only user could connect to mlflow")
-    except DatabaseConnectionError as error:
-        if "permission denied" not in str(error):
-            raise
+    for database in _READONLY_REFUSED_DATABASES:
+        try:
+            with connect(settings.postgres, database=database, readonly=True):
+                problems.append(f"read-only user could connect to {database}")
+        except DatabaseConnectionError as error:
+            if "permission denied" not in str(error):
+                raise
     return problems
 
 
@@ -237,7 +240,8 @@ def check_postgres(settings: Settings) -> CheckResult:
         "postgres",
         True,
         f"{len(DATABASES)} databases, {len(CASCADE_TABLES)} tables, session UTC; "
-        f"{settings.postgres.readonly_user}: SELECT ok, INSERT refused, mlflow refused",
+        f"{settings.postgres.readonly_user}: SELECT ok, INSERT refused, "
+        f"{' and '.join(_READONLY_REFUSED_DATABASES)} refused",
     )
 
 
