@@ -1,10 +1,22 @@
 """Structured logging: one JSON object per line on stdout, from our code and from libraries.
 
 Containers ship stdout to whatever collects logs, and JSON makes a line searchable by ``service``,
-``sim_run_id``, ``event_id`` or ``flight_id``. Library logs (httpx, mlflow, ...) go through the same
+``sim_run_id``, ``event_id`` or ``flight_id``. Library logs and Python warnings go through the same
 formatter, so one bad plain-text line never breaks a parser.
 
-Two guarantees apply to every value of every line, whichever logger it came from:
+Some libraries install a handler of their own and turn propagation off: MLflow and alembic when
+MLflow is imported, uvicorn when ``uvicorn.Config`` is built. Their lines would then reach stderr as
+plain text, in local time and unmasked, past everything this module promises. Two steps stop that,
+whichever is imported first. Importing this module sets ``MLFLOW_CONFIGURE_LOGGING=false``, so an
+MLflow imported later leaves its loggers alone, and ``configure_logging`` takes back any logger that
+has already done it.
+
+What still escapes: a handler installed *after* ``configure_logging`` (so start uvicorn with
+``log_config=None``, or call ``configure_logging`` again), and anything a library writes straight to
+stderr instead of logging. librdkafka is one, which is why ``new_admin`` in
+``cascade.events.topics`` turns its log off.
+
+Two guarantees apply to every value of every line that reaches the formatter:
 
 * **Valid JSON.** ``json.dumps`` writes ``NaN`` and ``Infinity`` by default, which only Python's own
   parser accepts, and this project logs NaN features and metrics such as PR-AUC on an empty window.
@@ -24,6 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import sys
 from collections.abc import Mapping
@@ -33,6 +46,12 @@ import structlog
 from structlog.types import EventDict, Processor, WrappedLogger
 
 from cascade.common.config import get_settings
+
+# MLflow reads both variables while it is being imported, so they have to be set before that, and
+# every module of ours that may import MLflow has imported this one first. The first keeps MLflow
+# from installing its handlers. The second silences advice MLflow logs when it detects a coding
+# agent, which is about writing tracing code and says nothing about this platform.
+os.environ.update({"MLFLOW_CONFIGURE_LOGGING": "false", "MLFLOW_DISABLE_AGENT_HINT": "1"})
 
 _SENSITIVE_KEY_PARTS = (
     "password",
@@ -133,14 +152,34 @@ def _service_adder(service: str) -> Processor:
     return add_service
 
 
+def _take_over_library_loggers() -> None:
+    """Point loggers that set up their own output back at the root handler.
+
+    The level goes too: a library that installs a handler usually sets a level with it (MLflow sets
+    INFO), which would let its lines through a root level of WARNING, so the result would depend on
+    whether the library was imported before or after this call. A logger holding only a
+    ``NullHandler`` writes nothing by itself and may have chosen its level to stay quiet, so it is
+    left as it is.
+    """
+    for logger in list(logging.root.manager.loggerDict.values()):
+        if not isinstance(logger, logging.Logger):
+            continue  # a PlaceHolder, which stands in for a parent nobody has asked for yet
+        writes = any(not isinstance(handler, logging.NullHandler) for handler in logger.handlers)
+        if writes or not logger.propagate:
+            logger.handlers.clear()
+            logger.propagate = True
+            logger.setLevel(logging.NOTSET)
+
+
 def configure_logging(
     service: str, level: str | int | None = None, stream: TextIO | None = None
 ) -> None:
-    """Send all logging to one JSON handler on ``stream`` (stdout by default).
+    """Send all logging and Python warnings to one JSON handler on ``stream`` (stdout by default).
 
     Safe to call again: the root handlers are replaced rather than added to, so no line is ever
-    written twice. ``level`` defaults to ``project.log_level``. Bind ``sim_run_id``, ``event_id`` or
-    ``flight_id`` with ``structlog.contextvars.bind_contextvars``.
+    written twice, and a second call also takes back any logger a library set up since the first.
+    ``level`` defaults to ``project.log_level``. Bind ``sim_run_id``, ``event_id`` or ``flight_id``
+    with ``structlog.contextvars.bind_contextvars``.
     """
     # Shared by structlog's own lines and by records that arrive from the standard logging module.
     shared: list[Processor] = [
@@ -182,6 +221,8 @@ def configure_logging(
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level if level is not None else get_settings().project.log_level)
+    _take_over_library_loggers()
+    logging.captureWarnings(True)
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:

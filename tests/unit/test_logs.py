@@ -3,9 +3,14 @@
 import io
 import json
 import logging
+import os
 import string
+import subprocess
+import sys
+import textwrap
 import threading
 import time
+import warnings
 from collections.abc import Iterator
 from typing import Any, NoReturn
 from urllib.parse import quote
@@ -34,6 +39,7 @@ def restore_logging() -> Iterator[None]:
     yield
     root.handlers[:] = handlers
     root.setLevel(level)
+    logging.captureWarnings(False)
     structlog.contextvars.clear_contextvars()
     structlog.reset_defaults()
 
@@ -388,6 +394,176 @@ def test_keys_json_cannot_encode_do_not_lose_the_line(stream: io.StringIO) -> No
     configure_logging("svc", level="INFO", stream=stream)
     get_logger("x").info("grouped", counts={("SFO", "ORD"): 3, 120: 1})
     assert lines(stream)[0]["counts"] == {"('SFO', 'ORD')": 3, "120": 1}
+
+
+# --- Loggers that set up their own output ---------------------------------------------------------
+
+
+def own_output_logger(name: str) -> logging.Logger:
+    """Build a logger the way MLflow and uvicorn do: own handler and level, no propagation."""
+    logger = logging.getLogger(name)
+    logger.addHandler(logging.StreamHandler(io.StringIO()))
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    return logger
+
+
+def test_logger_with_its_own_handler_is_taken_back(stream: io.StringIO) -> None:
+    logger = own_output_logger("cascade_test_lib.own_handler")
+    configure_logging("svc", level="INFO", stream=stream)
+    logger.warning(f"connect failed password={SECRET}")
+    assert logger.handlers == []
+    assert logger.propagate is True
+    [line] = lines(stream)
+    assert line["event"] == "connect failed password=***"
+    assert line["service"] == "svc"
+    assert line["logger"] == "cascade_test_lib.own_handler"
+
+
+def test_a_library_level_cannot_get_past_the_configured_one(stream: io.StringIO) -> None:
+    # MLflow sets INFO on its own logger. Kept, it would let INFO lines through a WARNING root, and
+    # only when MLflow happened to be imported first.
+    logger = own_output_logger("cascade_test_lib.chatty")
+    configure_logging("svc", level="WARNING", stream=stream)
+    logger.info("hidden")
+    logger.warning("shown")
+    assert [line["event"] for line in lines(stream)] == ["shown"]
+
+
+def test_a_logger_that_writes_nothing_keeps_its_chosen_level(stream: io.StringIO) -> None:
+    quiet = logging.getLogger("cascade_test_lib.quiet")
+    quiet.addHandler(logging.NullHandler())
+    quiet.setLevel(logging.ERROR)
+    configure_logging("svc", level="INFO", stream=stream)
+    quiet.warning("hidden")
+    assert quiet.level == logging.ERROR
+    assert lines(stream) == []
+
+
+def test_calling_again_takes_back_a_logger_set_up_since_the_first_call(
+    stream: io.StringIO,
+) -> None:
+    configure_logging("svc", level="INFO", stream=io.StringIO())
+    logger = own_output_logger("cascade_test_lib.late")
+    configure_logging("svc", level="INFO", stream=stream)
+    logger.info("routed")
+    assert lines(stream)[0]["event"] == "routed"
+
+
+def test_python_warnings_become_masked_json_lines(stream: io.StringIO) -> None:
+    configure_logging("svc", level="INFO", stream=stream)
+    warnings.warn(f"library deprecation, password={SECRET}", UserWarning, stacklevel=1)
+    [line] = lines(stream)
+    assert SECRET not in stream.getvalue()
+    assert line["logger"] == "py.warnings"
+    assert line["level"] == "warning"
+    assert line["service"] == "svc"
+    assert "library deprecation, password=***" in line["event"]
+
+
+def run_in_fresh_interpreter(code: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run ``code`` where nothing is imported yet: what happens at import is the point here."""
+    return subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, **env},
+    )
+
+
+def strict_json_lines(output: str) -> list[dict[str, Any]]:
+    """Parse text as strict JSON lines; a plain-text line fails the test."""
+    return [json.loads(line, parse_constant=_reject_constant) for line in output.splitlines()]
+
+
+LOG_THROUGH_LIBRARY_LOGGERS = """
+    import logging, warnings
+    logging.getLogger("mlflow.tracking.client").info("hidden by the level")
+    logging.getLogger("mlflow.tracking.client").warning("from mlflow password=hunter2")
+    logging.getLogger("alembic").warning("from alembic password=hunter2")
+    warnings.warn("from a warning password=hunter2")
+"""
+
+IMPORT_ORDERS = {
+    "mlflow first": """
+        import mlflow
+        from cascade.common.logs import configure_logging
+        configure_logging("trainer", level="WARNING")
+    """,
+    "configure first": """
+        from cascade.common.logs import configure_logging
+        configure_logging("trainer", level="WARNING")
+        import mlflow
+    """,
+}
+
+
+@pytest.mark.parametrize("order", IMPORT_ORDERS)
+def test_real_mlflow_logs_as_masked_json_in_either_import_order(order: str) -> None:
+    # A real MLflow rather than a stand-in, so a change in how it sets up logging fails here. The
+    # hint variable is set up front because with MLflow imported first, nothing of ours has run yet.
+    result = run_in_fresh_interpreter(
+        textwrap.dedent(IMPORT_ORDERS[order]) + textwrap.dedent(LOG_THROUGH_LIBRARY_LOGGERS),
+        MLFLOW_DISABLE_AGENT_HINT="1",
+    )
+    assert result.stderr == ""
+    assert SECRET not in result.stdout
+    parsed = strict_json_lines(result.stdout)
+    assert [line["logger"] for line in parsed] == [
+        "mlflow.tracking.client",
+        "alembic",
+        "py.warnings",
+    ]
+    assert {line["service"] for line in parsed} == {"trainer"}
+    assert parsed[0]["event"] == "from mlflow password=***"
+    assert all(parse_utc(line["timestamp"]).utcoffset().total_seconds() == 0 for line in parsed)
+
+
+def test_real_mlflow_gets_no_handler_when_imported_after_this_module() -> None:
+    result = run_in_fresh_interpreter(
+        """
+        import logging
+        import cascade.common.logs
+        import mlflow
+        print(logging.getLogger("mlflow").handlers, logging.getLogger("mlflow").propagate)
+        """,
+    )
+    assert result.stdout.strip() == "[] True"
+
+
+def test_mlflow_hint_for_coding_agents_stays_out_of_the_logs() -> None:
+    # AI_AGENT is one of the variables MLflow looks for, so the hint would fire without the fix.
+    result = run_in_fresh_interpreter(
+        """
+        from cascade.common.logs import configure_logging
+        configure_logging("trainer", level="INFO")
+        import mlflow
+        """,
+        AI_AGENT="1",
+    )
+    assert "hint" not in result.stdout + result.stderr
+
+
+def test_real_uvicorn_logs_as_json_with_log_config_none_or_after_a_second_call() -> None:
+    # The webhook of T5.2 needs one of these two, as the module docstring says.
+    result = run_in_fresh_interpreter(
+        """
+        import logging, uvicorn
+        from cascade.common.logs import configure_logging
+        configure_logging("webhook", level="INFO")
+        uvicorn.Config("x:y", log_config=None)
+        logging.getLogger("uvicorn.error").warning("with log_config=None")
+        uvicorn.Config("x:y")
+        configure_logging("webhook", level="INFO")
+        logging.getLogger("uvicorn.error").warning("after a second call")
+        """,
+    )
+    assert result.stderr == ""
+    assert [line["event"] for line in strict_json_lines(result.stdout)] == [
+        "with log_config=None",
+        "after a second call",
+    ]
 
 
 # --- Setup ----------------------------------------------------------------------------------------

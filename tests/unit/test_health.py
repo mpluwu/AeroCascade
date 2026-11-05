@@ -10,6 +10,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -184,7 +185,12 @@ def test_format_results_prints_a_table_then_a_summary() -> None:
 
 
 def invoke_check(monkeypatch: pytest.MonkeyPatch, checks: dict[str, health.Check], *args: str):
-    """Run ``cascade check core`` with the given checks in place of the real ones."""
+    """Run ``cascade check core`` with the given checks in place of the real ones.
+
+    Real logging setup would point the root handler at the runner's stream, which closes on return,
+    and every later test in this process would then log into a closed file.
+    """
+    monkeypatch.setattr("cascade.common.logs.configure_logging", lambda *_a, **_k: None)
     monkeypatch.setattr(health, "core_checks", lambda *, include_docker=True: checks)
     return CliRunner().invoke(app, ["check", "core", *args])
 
@@ -770,6 +776,51 @@ def test_mlflow_client_does_not_retry_for_minutes(broken_tracking_server: str) -
     assert result.ok is False
     assert "no result within" not in result.detail
     assert time.monotonic() - started < settings.health.check_timeout_s
+
+
+def test_check_core_output_is_only_the_table(broken_tracking_server: str) -> None:
+    # A fresh interpreter, because MLflow's hint and handler both depend on what runs at its import.
+    # AI_AGENT makes MLflow believe a coding agent is driving, so the hint would fire. The tracking
+    # server answers /health, so the check does reach the point of importing MLflow. Every other
+    # client points at a closed port, and --no-docker keeps it away from any real stack.
+    port = closed_port()
+    environment = {
+        **os.environ,
+        "AI_AGENT": "1",
+        "CASCADE__KAFKA__BOOTSTRAP_SERVERS": f"127.0.0.1:{port}",
+        "CASCADE__POSTGRES__HOST": "127.0.0.1",
+        "CASCADE__POSTGRES__PORT": str(port),
+        "CASCADE__REDIS__HOST": "127.0.0.1",
+        "CASCADE__REDIS__PORT": str(port),
+        "CASCADE__MLFLOW__TRACKING_URI": broken_tracking_server,
+        "CASCADE__S3__ENDPOINT_URL": f"http://127.0.0.1:{port}",
+        "CASCADE__HEALTH__CLIENT_TIMEOUT_S": "1",
+        "AWS_ACCESS_KEY_ID": "not-secret",
+        "AWS_SECRET_ACCESS_KEY": SECRET_KEY,
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from cascade.cli import app; app(['check', 'core', '--no-docker'])",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert lines[0].split() == ["CHECK", "STATUS", "DETAIL"]
+    assert [line.split()[0] for line in lines[1:-1]] == [
+        "kafka",
+        "postgres",
+        "redis",
+        "minio",
+        "mlflow",
+    ]
+    assert lines[-1] == "5 checks: 0 ok, 5 failed"
 
 
 def test_mlflow_limits_do_not_outlive_the_check(

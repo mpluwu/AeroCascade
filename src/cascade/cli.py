@@ -128,9 +128,15 @@ def check_core(
     ),
 ) -> None:
     """Prove that the core services work; exits 1 if any check fails."""
+    import sys
+
     from cascade.common.config import get_settings
     from cascade.common.health import core_checks, format_results, run_checks
+    from cascade.common.logs import configure_logging
 
+    # The table is this command's whole output. A failing check already puts its reason there, so a
+    # library's own lines would only repeat it, and they would get in the way of reading the table.
+    configure_logging("check-core", level="CRITICAL", stream=sys.stderr)
     results = run_checks(core_checks(include_docker=not no_docker), get_settings())
     typer.echo(format_results(results))
     if not all(result.ok for result in results):
