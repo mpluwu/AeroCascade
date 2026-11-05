@@ -38,6 +38,9 @@ _CHUNK_BYTES = 1024 * 1024
 _NO_CONTENT = 204
 _TOO_MANY_REQUESTS = 429
 _FIRST_SERVER_ERROR = 500
+# First line of a cache entry: this marker, then one line of JSON. An entry without it, from before
+# the format existed or damaged, is read as a miss, so it can never be served as a response.
+_CACHE_ENTRY_MARKER = b"cascade-http-cache-v1 "
 
 log = get_logger(__name__)
 
@@ -67,6 +70,19 @@ class RetriesExhaustedError(HttpClientError):
         self.url = url
         self.attempts = attempts
         self.reason = reason
+
+
+class UrlQueryConflictError(HttpClientError):
+    """A URL that already has a query came with ``params`` too, which would lose the URL's query.
+
+    httpx replaces the query rather than merging, and says nothing, so ``...?format=json`` plus
+    ``params={"ids": x}`` would quietly send a different request. Merging here would guess which of
+    two values for one name the caller meant, so the caller has to put everything in one place.
+    """
+
+    def __init__(self, url: str) -> None:
+        super().__init__(f"{url}: pass the query in the URL or in params, not both")
+        self.url = url
 
 
 class ChecksumMismatchError(HttpClientError):
@@ -103,15 +119,22 @@ class DownloadResult:
 
 
 def _retry_after_seconds(response: httpx.Response) -> float:
-    """Read ``Retry-After`` as delay seconds or an HTTP date; anything unusable counts as absent."""
+    """Read ``Retry-After`` as ASCII digits or a GMT HTTP date; anything else counts as absent.
+
+    ``str.isdigit`` alone is too generous: ``float("²")`` raises and ``"٣٠٠"`` reads as 300, so a
+    header no server should send would crash a pipeline or set its wait. HTTP dates are always GMT,
+    and the check keeps out text the lenient date parser would otherwise accept.
+    """
     value = response.headers.get("Retry-After", "").strip()
-    if value.isdigit():
+    if value.isascii() and value.isdigit():
         return float(value)
+    if not value.endswith("GMT"):
+        return 0.0
     try:
         when: datetime = parsedate_to_datetime(value)
     except (TypeError, ValueError):
         return 0.0
-    if when.tzinfo is None:
+    if when.tzinfo is None:  # the parser gives a naive result for a zone it does not recognize
         return 0.0
     remaining: timedelta = when - utc_now()
     return max(remaining.total_seconds(), 0.0)
@@ -127,14 +150,68 @@ def _raise_unless_success(response: httpx.Response) -> None:
     raise HttpStatusError(str(response.url), status)
 
 
-def _cache_key(url: str, params: Params | None) -> str:
-    """Hash the URL and sorted params, so equal requests share one entry whatever the param order.
+def _final_url(url: str, params: Params | None) -> httpx.URL:
+    """Build the one URL a request goes to; the request and the cache key both use it.
 
-    ``httpx.QueryParams`` flattens every accepted form, so IEM's repeated ``report_type=3`` and
-    ``report_type=4`` are the same request as a mapping or as a list of pairs.
+    Handing httpx the URL and ``params`` separately would drop the URL's query as soon as ``params``
+    is not ``None``, even when it is empty, and the cache key would still hash what was dropped.
+    Empty ``params`` therefore count as none, so ``None`` and ``{}`` are one request.
     """
-    pairs = sorted(httpx.QueryParams(params).multi_items()) if params is not None else []
-    return hashlib.sha256(json.dumps([url, pairs]).encode()).hexdigest()
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as error:
+        raise HttpClientError(f"{url!r}: {error}") from error
+    if not params:
+        return parsed
+    if parsed.query:
+        raise UrlQueryConflictError(url)
+    return httpx.URL(url, params=params)
+
+
+def _cache_key(url: httpx.URL) -> str:
+    """Hash the final URL with sorted query items, so param order and form do not matter.
+
+    ``params`` are already flattened into the URL here, so IEM's repeated ``report_type=3`` and
+    ``report_type=4`` are the same request as a mapping, as a list of pairs or written in the URL.
+    A fragment is left out because it never reaches the server.
+    """
+    base = url.copy_with(query=None, fragment=None)
+    return hashlib.sha256(
+        json.dumps([str(base), sorted(url.params.multi_items())]).encode()
+    ).hexdigest()
+
+
+def _cache_entry(response: httpx.Response) -> bytes:
+    """Serialize a response: one marker line with what the body cannot say, then the body.
+
+    The final URL and ``Content-Type`` sit next to the body because ``.url`` and ``.text`` depend on
+    them: without its charset, a non-UTF-8 body decodes differently on every run after the first,
+    which breaks golden rule 5. One file rather than a sidecar, so ``atomic_write`` covers both and
+    a crash cannot pair a body with another response's metadata. ``.content`` is already decoded, so
+    ``Content-Encoding`` is deliberately not kept.
+    """
+    metadata = {
+        "status": response.status_code,
+        "url": str(response.url),
+        "content_type": response.headers.get("Content-Type"),
+    }
+    return _CACHE_ENTRY_MARKER + json.dumps(metadata).encode() + b"\n" + response.content
+
+
+def _cached_response(entry: bytes) -> httpx.Response | None:
+    """Rebuild the response from a cache entry; ``None`` means the entry cannot be used."""
+    if not entry.startswith(_CACHE_ENTRY_MARKER):
+        return None
+    line, _, body = entry[len(_CACHE_ENTRY_MARKER) :].partition(b"\n")
+    try:
+        metadata = json.loads(line)
+        content_type = metadata["content_type"]
+        # Bytes, because httpx encodes a str header as ASCII and a server may send any byte in one.
+        headers = {} if content_type is None else {"Content-Type": content_type.encode()}
+        request = httpx.Request("GET", metadata["url"])
+        return httpx.Response(metadata["status"], headers=headers, content=body, request=request)
+    except (ValueError, KeyError, TypeError, AttributeError, httpx.InvalidURL):
+        return None
 
 
 class HttpClient:
@@ -158,6 +235,7 @@ class HttpClient:
     ) -> None:
         self._max_retries = http.max_retries
         self._backoff_base_s = http.backoff_base_s
+        self._retry_after_max_s = http.retry_after_max_s
         self._cache_dir = cache_dir
         self._min_interval_s = min_interval_s
         self._sleep = sleep
@@ -194,21 +272,31 @@ class HttpClient:
         use_cache: bool = False,
         validate: Callable[[httpx.Response], bool] | None = None,
     ) -> httpx.Response:
-        """GET ``url`` with retries; return the response, or the cached body with no request.
+        """GET ``url`` with retries; return the response, or the cached one with no request.
 
         ``validate`` returns False to reject a body, which counts as a failure and is retried: IEM
-        reports errors as a 200 whose body starts with ``ERROR``. A 204 means "valid request, no
-        data" (AviationWeather.gov), so it skips the validator, is returned and is never cached.
-        Only the body is cached, so a cached response decodes ``.text`` as UTF-8.
+        reports errors as a 200 whose body starts with ``ERROR``. It also judges a cache hit,
+        because an entry may come from a call with no validator or from an older rule: a rejected
+        entry is deleted and fetched again. A 204 means "valid request, no data"
+        (AviationWeather.gov), so it skips the validator, is returned and is never cached.
+
+        A cached response has the live one's status, final URL and ``Content-Type``, so ``.text``
+        and ``.url`` are the same on every run. Other headers are not kept.
+
+        Raises ``UrlQueryConflictError`` if ``url`` has a query and ``params`` are given as well.
         """
-        cache_path = self._cache_dir / _cache_key(url, params) if use_cache else None
+        final_url = _final_url(url, params)
+        cache_path = self._cache_dir / _cache_key(final_url) if use_cache else None
         if cache_path is not None and cache_path.is_file():
-            return httpx.Response(
-                200, content=cache_path.read_bytes(), request=httpx.Request("GET", url)
-            )
+            cached = _cached_response(cache_path.read_bytes())
+            if cached is not None:
+                if validate is None or validate(cached):
+                    return cached
+                log.warning("http.cached_body_rejected", url=url)
+                cache_path.unlink(missing_ok=True)
 
         def attempt() -> httpx.Response:
-            response = self._client.get(url, params=params)
+            response = self._client.get(final_url)
             _raise_unless_success(response)
             is_empty = response.status_code == _NO_CONTENT
             if validate is not None and not is_empty and not validate(response):
@@ -218,7 +306,7 @@ class HttpClient:
         response = self._with_retries(url, attempt)
         if cache_path is not None and response.status_code != _NO_CONTENT:
             with atomic_write(cache_path) as temp:
-                temp.write_bytes(response.content)
+                temp.write_bytes(_cache_entry(response))
         return response
 
     def download(
@@ -231,23 +319,28 @@ class HttpClient:
     ) -> DownloadResult:
         """Stream ``url`` to ``dest``, or keep ``dest`` if it already exists and may be reused.
 
-        An existing file is kept when no checksum is given or its checksum matches; a mismatch
-        downloads again ("never re-download existing files" only covers good ones). The body goes to
-        a temp file that replaces ``dest`` only after every check passed, so a failure leaves no
-        partial file and an older ``dest`` stays untouched.
+        An existing file is kept only if its checksum matches any ``expected_sha256`` and it passes
+        any ``validate_file``; otherwise it is downloaded again ("never re-download existing files"
+        only covers good ones). The body goes to a temp file that replaces ``dest`` only after every
+        check passed, so a failure leaves no partial file and an older ``dest`` stays untouched.
 
-        ``validate_file`` gets the complete temp file and returns False to reject it, which is
-        retried. A 204 has no file to keep, so it raises ``HttpStatusError``.
+        ``validate_file`` gets a complete file and returns False to reject it, which is retried for
+        a new body. A 204 has no file to keep, so it raises ``HttpStatusError``. Raises
+        ``UrlQueryConflictError`` if ``url`` has a query and ``params`` are given as well.
         """
+        final_url = _final_url(url, params)
         expected = expected_sha256.lower() if expected_sha256 is not None else None
         if dest.is_file():
             existing = sha256_file(dest)
-            if expected is None or existing == expected:
+            if expected is not None and existing != expected:
+                log.warning("http.existing_file_checksum_mismatch", url=url, path=str(dest))
+            elif validate_file is not None and not validate_file(dest):
+                log.warning("http.existing_file_rejected", url=url, path=str(dest))
+            else:
                 return DownloadResult(dest, existing, dest.stat().st_size, from_cache=True)
-            log.warning("http.existing_file_checksum_mismatch", url=url, path=str(dest))
 
         def attempt() -> DownloadResult:
-            with self._client.stream("GET", url, params=params) as response:
+            with self._client.stream("GET", final_url) as response:
                 _raise_unless_success(response)
                 if response.status_code == _NO_CONTENT:
                     raise HttpStatusError(url, _NO_CONTENT)
@@ -281,12 +374,32 @@ class HttpClient:
         if remaining > 0:
             self._sleep(remaining)
 
+    def _capped(self, url: str, retry_after_s: float) -> float:
+        """Limit the wait a server asked for, and say so in the log when it is limited.
+
+        We honor a ``Retry-After`` to be polite, but one bad header must not hang a pipeline for
+        days with nothing to show why.
+        """
+        if retry_after_s <= self._retry_after_max_s:
+            return retry_after_s
+        log.warning(
+            "http.retry_after_capped",
+            url=url,
+            requested_s=retry_after_s,
+            cap_s=self._retry_after_max_s,
+        )
+        return self._retry_after_max_s
+
     def _with_retries(self, url: str, attempt: Callable[[], _T]) -> _T:
         """Run ``attempt`` up to ``1 + max_retries`` times, sleeping ``base * 2^n`` in between.
 
-        A ``Retry-After`` larger than the backoff wins. There is no sleep after the last attempt
-        because nothing follows it. Pacing also applies to retries, but a backoff that already
-        waited long enough adds nothing on top.
+        A ``Retry-After`` larger than the backoff wins, up to ``http.retry_after_max_s``. There is
+        no sleep after the last attempt because nothing follows it. Pacing also applies to retries,
+        but a backoff that already waited long enough adds nothing on top.
+
+        A bad URL or a redirect to another scheme fails on the first attempt: ``TooManyRedirects``
+        and these two are facts about the request, so retrying would only repeat it at a public
+        service. They count as transport errors in httpx, so they are caught ahead of that group.
         """
         attempts = 1 + self._max_retries
         reason = ""
@@ -298,14 +411,18 @@ class HttpClient:
                 return attempt()
             except _RetryableFailure as failure:
                 reason, retry_after_s, cause = str(failure), failure.retry_after_s, failure
+            except (
+                httpx.TooManyRedirects,
+                httpx.UnsupportedProtocol,
+                httpx.LocalProtocolError,
+            ) as error:
+                raise HttpClientError(f"{url}: {error}") from error
             except (httpx.TransportError, httpx.DecodingError) as error:
                 reason, cause = f"{type(error).__name__}: {error}", error
-            except httpx.TooManyRedirects as error:
-                raise HttpClientError(f"{url}: {error}") from error
             finally:
                 self._last_finished = self._clock()
             if index + 1 < attempts:
-                delay_s = max(self._backoff_base_s * 2**index, retry_after_s)
+                delay_s = max(self._backoff_base_s * 2**index, self._capped(url, retry_after_s))
                 log.warning(
                     "http.retry", url=url, attempt=index + 1, delay_s=delay_s, reason=reason
                 )

@@ -425,6 +425,7 @@ def config_hash() -> str:
         ("CASCADE__HTTP__TIMEOUT_S", "1"),
         ("CASCADE__HTTP__MAX_RETRIES", "1"),
         ("CASCADE__HTTP__BACKOFF_BASE_S", "1"),
+        ("CASCADE__HTTP__RETRY_AFTER_MAX_S", "1"),
         ("CASCADE__HTTP__CACHE_DIR", "/elsewhere"),
         ("CASCADE__HTTP__IEM_SLEEP_S", "9"),
         ("CASCADE__HTTP__AWC_MIN_INTERVAL_S", "9"),

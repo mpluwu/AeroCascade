@@ -357,6 +357,7 @@ class HttpSettings(_Section):
     timeout_s: float
     max_retries: int = Field(ge=0)
     backoff_base_s: float = Field(ge=0)
+    retry_after_max_s: float = Field(ge=0)
     cache_dir: Path
     iem_sleep_s: float
     awc_min_interval_s: float

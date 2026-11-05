@@ -1,6 +1,8 @@
 """HTTP client: etiquette from chapter 02 section 2, tested offline with no real sleeping."""
 
 import hashlib
+import json
+import math
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from email.utils import format_datetime
@@ -8,6 +10,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from structlog.testing import capture_logs
 
 from cascade.common.config import HttpSettings
 from cascade.common.http_client import (
@@ -16,6 +21,8 @@ from cascade.common.http_client import (
     HttpClientError,
     HttpStatusError,
     RetriesExhaustedError,
+    UrlQueryConflictError,
+    _retry_after_seconds,
 )
 from cascade.common.timeutils import utc_now
 
@@ -49,6 +56,7 @@ class Harness:
         *,
         max_retries: int = 3,
         min_interval_s: float = 0.0,
+        retry_after_max_s: float = 300,
     ) -> HttpClient:
         """Build a client whose server answers from the script, repeating its last entry.
 
@@ -68,6 +76,7 @@ class Harness:
             timeout_s=7,
             max_retries=max_retries,
             backoff_base_s=5,
+            retry_after_max_s=retry_after_max_s,
             cache_dir=Path("unused-relative-path"),
             iem_sleep_s=1.5,
             awc_min_interval_s=60,
@@ -95,6 +104,13 @@ class FailingStream(httpx.SyncByteStream):
     def __iter__(self) -> Iterator[bytes]:
         yield b"partial body"
         raise httpx.ReadError("connection lost mid-stream")
+
+
+class CorruptGzipStream(httpx.SyncByteStream):
+    """A body that claims gzip and is not, so decoding fails while the client reads it."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b"this is not gzip"
 
 
 # --- Request identity -----------------------------------------------------------------------------
@@ -176,6 +192,66 @@ def test_transport_errors_are_retried(error: Exception, harness: Harness) -> Non
     assert harness.sleeps == [5]
 
 
+def test_corrupt_compressed_body_is_retried(harness: Harness) -> None:
+    client = harness.client(
+        [
+            lambda: httpx.Response(
+                200, headers={"Content-Encoding": "gzip"}, stream=CorruptGzipStream()
+            ),
+            httpx.Response(200, content=BODY),
+        ]
+    )
+    assert client.get(URL).content == BODY
+    assert harness.sleeps == [5]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.UnsupportedProtocol("redirected to ftp://"),
+        httpx.LocalProtocolError("illegal header"),
+    ],
+)
+def test_requests_that_can_never_work_fail_at_once(error: Exception, harness: Harness) -> None:
+    client = harness.client([error, httpx.Response(200)])
+    with pytest.raises(HttpClientError) as caught:
+        client.get(URL)
+    assert not isinstance(caught.value, RetriesExhaustedError)
+    assert caught.value.__cause__ is error
+    assert len(harness.requests) == 1
+    assert harness.sleeps == []
+
+
+def real_transport_client(harness: Harness) -> HttpClient:
+    """Build a client on httpx's own transport, which is what refuses a URL with no scheme."""
+    settings = HttpSettings(
+        user_agent=USER_AGENT,
+        timeout_s=7,
+        max_retries=3,
+        backoff_base_s=5,
+        retry_after_max_s=300,
+        cache_dir=Path("unused-relative-path"),
+        iem_sleep_s=1.5,
+        awc_min_interval_s=60,
+        nas_poll_s=120,
+    )
+    return HttpClient(settings, cache_dir=harness.cache_dir, sleep=harness.sleep)
+
+
+@pytest.mark.parametrize("url", ["nonsense", "ftp://data.example.test/file"])
+def test_a_url_no_transport_can_send_is_not_retried(url: str, harness: Harness) -> None:
+    with real_transport_client(harness) as client, pytest.raises(HttpClientError) as caught:
+        client.get(url)
+    assert not isinstance(caught.value, RetriesExhaustedError)
+    assert harness.sleeps == []
+
+
+def test_a_url_httpx_cannot_parse_is_a_client_error(harness: Harness) -> None:
+    with pytest.raises(HttpClientError):
+        harness.client([httpx.Response(200)]).get("http://data.example.test/\x00")
+    assert harness.requests == []
+
+
 def test_exhaustion_makes_one_plus_max_retries_attempts(harness: Harness) -> None:
     client = harness.client([httpx.Response(503)], max_retries=3)
     with pytest.raises(RetriesExhaustedError) as caught:
@@ -253,13 +329,99 @@ def test_retry_after_as_http_date(harness: Harness) -> None:
     assert 90 < harness.sleeps[0] <= 100
 
 
-@pytest.mark.parametrize("value", ["soon", "", "-5", "inf", "nan", "Wed, 21 Oct 2015 07:28:00 GMT"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "soon",
+        "",
+        "-5",
+        "+120",
+        "inf",
+        "nan",
+        "1e3",
+        "12.5",
+        "0x80",
+        "Wed, 21 Oct 2015 07:28:00 GMT",  # already in the past
+        "Wed, 21 Oct 2099 07:28:00 +0300",  # an HTTP date is always GMT
+        "Wed, 21 Oct 2099 07:28:00",  # no zone, so no instant
+        "Wed, 21 Oct 2099 07:28:00 XGMT",  # ends right, and the parser gives a naive result
+        "32 Oct 2099 07:28:00 GMT",
+        "٣٠٠",  # digits to str.isdigit, and 300 to float()
+        "²",  # a digit to str.isdigit, while float() raises
+    ],
+)
 def test_unusable_retry_after_falls_back_to_backoff(value: str, harness: Harness) -> None:
     client = harness.client(
-        [httpx.Response(429, headers={"Retry-After": value}), httpx.Response(200)]
+        [httpx.Response(429, headers=[("Retry-After", value.encode())]), httpx.Response(200)]
     )
     client.get(URL)
     assert harness.sleeps == [5]
+
+
+@given(st.text(max_size=40))
+def test_no_retry_after_text_can_raise_or_give_a_negative_wait(value: str) -> None:
+    response = httpx.Response(429, headers=[("Retry-After", value.encode())])
+    wait = _retry_after_seconds(response)
+    assert wait >= 0
+    assert not math.isnan(wait)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["301", "99999999", "9" * 400],  # the last one is infinity to float()
+)
+def test_a_longer_retry_after_is_capped_and_logged(value: str, harness: Harness) -> None:
+    client = harness.client(
+        [httpx.Response(429, headers={"Retry-After": value}), httpx.Response(200)]
+    )
+    with capture_logs() as logs:
+        client.get(URL)
+    assert harness.sleeps == [300]
+    capped = [line for line in logs if line["event"] == "http.retry_after_capped"]
+    assert len(capped) == 1
+    assert capped[0]["cap_s"] == 300
+    assert capped[0]["requested_s"] > 300
+    assert capped[0]["url"] == URL
+
+
+def test_retry_after_cap_comes_from_the_config(harness: Harness) -> None:
+    client = harness.client(
+        [httpx.Response(429, headers={"Retry-After": "90"}), httpx.Response(200)],
+        retry_after_max_s=60,
+    )
+    client.get(URL)
+    assert harness.sleeps == [60]
+
+
+def test_retry_after_at_the_cap_is_honored_without_a_log_line(harness: Harness) -> None:
+    client = harness.client(
+        [httpx.Response(429, headers={"Retry-After": "300"}), httpx.Response(200)]
+    )
+    with capture_logs() as logs:
+        client.get(URL)
+    assert harness.sleeps == [300]
+    assert [line for line in logs if line["event"] == "http.retry_after_capped"] == []
+
+
+def test_the_cap_limits_the_server_not_our_own_backoff(harness: Harness) -> None:
+    client = harness.client(
+        [httpx.Response(429, headers={"Retry-After": "90"}), httpx.Response(200)],
+        retry_after_max_s=1,
+    )
+    client.get(URL)
+    assert harness.sleeps == [5]
+
+
+def test_an_http_date_is_capped_too(harness: Harness) -> None:
+    when = utc_now() + timedelta(days=30)
+    client = harness.client(
+        [
+            httpx.Response(429, headers={"Retry-After": format_datetime(when, usegmt=True)}),
+            httpx.Response(200),
+        ]
+    )
+    client.get(URL)
+    assert harness.sleeps == [300]
 
 
 # --- Validator ------------------------------------------------------------------------------------
@@ -295,6 +457,85 @@ def test_rejected_body_is_never_cached(harness: Harness) -> None:
     assert client.get(URL, use_cache=True, validate=iem_body_ok).content == BODY
     assert client.get(URL, use_cache=True, validate=iem_body_ok).content == BODY
     assert len(harness.requests) == 2  # the error body was not served from the cache
+
+
+def test_validator_also_judges_a_cache_hit(harness: Harness) -> None:
+    # An entry can come from a debug call with no validator. It must not be served for ever after.
+    client = harness.client(
+        [
+            httpx.Response(200, content=b"ERROR: too many requests"),
+            httpx.Response(200, content=BODY),
+        ]
+    )
+    assert client.get(URL, use_cache=True).content == b"ERROR: too many requests"
+    with capture_logs() as logs:
+        assert client.get(URL, use_cache=True, validate=iem_body_ok).content == BODY
+    assert len(harness.requests) == 2
+    assert [line["event"] for line in logs] == ["http.cached_body_rejected"]
+    # The good body replaced the bad one, so the next call makes no request.
+    assert client.get(URL, use_cache=True, validate=iem_body_ok).content == BODY
+    assert len(harness.requests) == 2
+
+
+def test_a_cache_hit_that_passes_the_validator_makes_no_request(harness: Harness) -> None:
+    client = harness.client([httpx.Response(200, content=BODY)])
+    client.get(URL, use_cache=True, validate=iem_body_ok)
+    assert client.get(URL, use_cache=True, validate=iem_body_ok).content == BODY
+    assert len(harness.requests) == 1
+
+
+def test_a_rejected_cache_entry_stays_gone_if_the_refetch_fails(harness: Harness) -> None:
+    client = harness.client(
+        [httpx.Response(200, content=b"ERROR"), httpx.Response(500)], max_retries=0
+    )
+    client.get(URL, use_cache=True)
+    with pytest.raises(RetriesExhaustedError):
+        client.get(URL, use_cache=True, validate=iem_body_ok)
+    assert list(harness.cache_dir.iterdir()) == []
+
+
+def test_download_validator_also_judges_an_existing_file(harness: Harness, tmp_path: Path) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(b"ERROR")
+
+    def is_body(path: Path) -> bool:
+        return path.read_bytes() == BODY
+
+    client = harness.client([httpx.Response(200, content=BODY)])
+    result = client.download(URL, dest, validate_file=is_body)
+    assert len(harness.requests) == 1
+    assert result.from_cache is False
+    assert dest.read_bytes() == BODY
+
+
+def test_download_keeps_an_existing_file_the_validator_accepts(
+    harness: Harness, tmp_path: Path
+) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(BODY)
+    seen: list[Path] = []
+
+    def accept(path: Path) -> bool:
+        seen.append(path)
+        return True
+
+    result = harness.client([httpx.Response(500)]).download(URL, dest, validate_file=accept)
+    assert harness.requests == []
+    assert seen == [dest]
+    assert result.from_cache is True
+
+
+def test_failed_redownload_of_a_rejected_file_keeps_it(harness: Harness, tmp_path: Path) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(b"ERROR")
+
+    def reject(_path: Path) -> bool:
+        return False
+
+    client = harness.client([httpx.Response(500)], max_retries=0)
+    with pytest.raises(RetriesExhaustedError):
+        client.download(URL, dest, validate_file=reject)
+    assert dest.read_bytes() == b"ERROR"
 
 
 # --- 204 ------------------------------------------------------------------------------------------
@@ -369,11 +610,159 @@ def test_cache_survives_a_new_client(harness: Harness) -> None:
     assert len(harness.requests) == 1
 
 
-def test_cache_entries_are_named_by_sha256(harness: Harness) -> None:
-    harness.client([httpx.Response(200, content=BODY)]).get(URL, {"a": 1}, use_cache=True)
+def test_cache_entries_are_named_by_sha256_and_hold_the_exact_body(harness: Harness) -> None:
+    response = httpx.Response(200, headers={"Content-Type": "text/csv"}, content=BODY)
+    harness.client([response]).get(URL, {"a": 1}, use_cache=True)
     [entry] = list(harness.cache_dir.iterdir())
     assert len(entry.name) == 64
-    assert entry.read_bytes() == BODY
+    marker_and_metadata, _, body = entry.read_bytes().partition(b"\n")
+    assert body == BODY
+    marker, _, metadata = marker_and_metadata.partition(b" ")
+    assert marker == b"cascade-http-cache-v1"
+    assert json.loads(metadata) == {
+        "status": 200,
+        "url": f"{URL}?a=1",
+        "content_type": "text/csv",
+    }
+
+
+def test_a_body_that_looks_like_a_cache_entry_stays_a_body(harness: Harness) -> None:
+    # Only the first line is metadata, so a newline or a marker in the body cannot confuse a read.
+    tricky = b"cascade-http-cache-v1 {}\nsecond line\n"
+    client = harness.client([httpx.Response(200, content=tricky)])
+    client.get(URL, use_cache=True)
+    assert client.get(URL, use_cache=True).content == tricky
+    assert len(harness.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "old_entry",
+    [
+        BODY,  # the format before metadata was stored
+        b"",
+        b"cascade-http-cache-v1 not json\n" + BODY,
+        b'cascade-http-cache-v1 {"url": "https://x.test/"}\n' + BODY,
+        b'cascade-http-cache-v1 {"status": 200, "url": "https://x.test/", "content_type": 1}\n',
+        b'cascade-http-cache-v1 {"status": 200, "url": 7, "content_type": null}\n',
+        b"cascade-http-cache-v1 [1, 2]\n" + BODY,
+        b"cascade-http-cache-v1 no newline at all",
+    ],
+)
+def test_an_entry_in_another_format_is_a_miss(old_entry: bytes, harness: Harness) -> None:
+    client = harness.client([httpx.Response(200, content=BODY)])
+    client.get(URL, use_cache=True)
+    [entry] = list(harness.cache_dir.iterdir())
+    entry.write_bytes(old_entry)
+    assert client.get(URL, use_cache=True).content == BODY
+    assert len(harness.requests) == 2
+    # The fetch replaced the entry with one that can be used.
+    assert client.get(URL, use_cache=True).content == BODY
+    assert len(harness.requests) == 2
+
+
+def test_cached_response_decodes_like_the_live_one(harness: Harness) -> None:
+    text = "station,name\nLSZH,Zürich\n"
+    response = httpx.Response(
+        200,
+        headers={"Content-Type": "text/csv; charset=iso-8859-1"},
+        content=text.encode("iso-8859-1"),
+    )
+    client = harness.client([response])
+    live = client.get(URL, use_cache=True)
+    cached = client.get(URL, use_cache=True)
+    assert len(harness.requests) == 1
+    assert live.text == cached.text == text
+    assert live.content == cached.content
+    assert cached.encoding == live.encoding
+    assert cached.headers["Content-Type"] == live.headers["Content-Type"]
+
+
+def test_cached_response_reports_the_url_and_status_of_the_live_one(harness: Harness) -> None:
+    redirect = httpx.Response(302, headers={"Location": "https://data.example.test/moved?v=2"})
+    client = harness.client([redirect, httpx.Response(203, content=BODY)])
+    live = client.get(URL, {"a": 1}, use_cache=True)
+    cached = client.get(URL, {"a": 1}, use_cache=True)
+    assert str(live.url) == "https://data.example.test/moved?v=2"
+    assert str(cached.url) == str(live.url)
+    assert cached.request.url == live.url
+    assert cached.status_code == live.status_code == 203
+
+
+def test_cached_response_without_a_content_type_decodes_as_utf8(harness: Harness) -> None:
+    client = harness.client([httpx.Response(200, content="Zürich".encode())])
+    live = client.get(URL, use_cache=True)
+    cached = client.get(URL, use_cache=True)
+    assert live.text == cached.text == "Zürich"
+    assert "Content-Type" not in cached.headers
+
+
+def test_cached_response_survives_a_content_type_that_is_not_ascii(harness: Harness) -> None:
+    # httpx refuses to encode a str header as anything but ASCII, so this must not break a re-read.
+    response = httpx.Response(200, headers=[(b"Content-Type", "text/ü".encode())], content=BODY)
+    client = harness.client([response])
+    live = client.get(URL, use_cache=True)
+    cached = client.get(URL, use_cache=True)
+    assert cached.headers["Content-Type"] == live.headers["Content-Type"]
+    assert len(harness.requests) == 1
+
+
+# --- URL and params -------------------------------------------------------------------------------
+
+
+def test_query_in_the_url_and_params_together_raises_on_get(harness: Harness) -> None:
+    client = harness.client([httpx.Response(200)])
+    with pytest.raises(UrlQueryConflictError) as caught:
+        client.get(f"{URL}?format=json", {"ids": "KSFO"})
+    assert caught.value.url == f"{URL}?format=json"
+    assert harness.requests == []
+
+
+def test_query_in_the_url_and_params_together_raises_on_download(
+    harness: Harness, tmp_path: Path
+) -> None:
+    dest = tmp_path / "f"
+    dest.write_bytes(BODY)  # a conflict is a bug in the call, even when no request was needed
+    client = harness.client([httpx.Response(200)])
+    with pytest.raises(UrlQueryConflictError):
+        client.download(f"{URL}?format=json", dest, params={"ids": "KSFO"})
+    assert harness.requests == []
+
+
+def test_conflict_is_a_client_error(harness: Harness) -> None:
+    with pytest.raises(HttpClientError):
+        harness.client([httpx.Response(200)]).get(f"{URL}?a=1", {"b": 2})
+
+
+@pytest.mark.parametrize("empty", [None, {}, []])
+def test_empty_params_keep_the_query_of_the_url(empty: object, harness: Harness) -> None:
+    harness.client([httpx.Response(200)]).get(f"{URL}?a=1", empty)
+    assert harness.requests[0].url == f"{URL}?a=1"
+
+
+def test_empty_params_on_download_keep_the_query_of_the_url(
+    harness: Harness, tmp_path: Path
+) -> None:
+    client = harness.client([httpx.Response(200, content=BODY)])
+    client.download(f"{URL}?a=1", tmp_path / "f", params={})
+    assert harness.requests[0].url == f"{URL}?a=1"
+
+
+def test_none_and_empty_params_are_one_cache_entry(harness: Harness) -> None:
+    client = harness.client([httpx.Response(200, content=BODY)])
+    client.get(f"{URL}?a=1", use_cache=True)
+    client.get(f"{URL}?a=1", {}, use_cache=True)
+    client.get(f"{URL}?a=1", [], use_cache=True)
+    assert len(harness.requests) == 1
+    assert len(list(harness.cache_dir.iterdir())) == 1
+
+
+def test_cache_key_is_the_final_url_however_it_was_written(harness: Harness) -> None:
+    client = harness.client([httpx.Response(200, content=BODY)])
+    client.get(f"{URL}?b=2&a=1", use_cache=True)
+    client.get(f"{URL}?a=1&b=2", use_cache=True)
+    client.get(URL, {"a": 1, "b": 2}, use_cache=True)
+    client.get(f"{URL}?a=1&b=2#fragment", use_cache=True)
+    assert len(harness.requests) == 1
 
 
 # --- Pacing ---------------------------------------------------------------------------------------
