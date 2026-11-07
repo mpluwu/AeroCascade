@@ -1,0 +1,81 @@
+# Known disruptions in the data window (chapter 02 section 9).
+#
+# Used only to tag evaluation slices, shade the data report and tell demo stories. Never a model
+# feature: a live system cannot know that today is an "anomaly" until afterwards.
+#
+# status: proposed  = drafted from the sources listed, NOT yet checked by a person
+#         confirmed = a person checked the dates against the sources (T2.7 acceptance criterion)
+# Dates are inclusive and local to the US; airports: [] means nationwide.
+# Holiday peaks come from the `holidays` package, not from this file.
+
+anomalies:
+  - name: FAA NOTAM outage
+    start: "2023-01-11"
+    end: "2023-01-11"
+    airports: []
+    status: proposed
+    notes: Nationwide ground stop on departures for about two hours in the morning (Eastern).
+    sources:
+      - https://www.npr.org/2023/01/11/1148340708/faa-notam-ground-stop-flight-delay
+      - https://www.aopa.org/news-and-media/all-news/2023/january/11/notam-outage-halted-air-traffic
+
+  - name: CrowdStrike IT outage
+    start: "2024-07-19"
+    end: "2024-07-22"
+    airports: []
+    status: proposed
+    notes: >-
+      United held all aircraft at departure airports on the morning of July 19. The end date is the
+      spec's; the sources found confirm July 19 only. Check the recovery days in the data first.
+    sources:
+      - https://techcrunch.com/2024/07/19/heres-how-the-crowdstrike-outage-is-affecting-planes-trains-and-automobiles/
+      - https://fortune.com/2024/07/19/microsoft-crowdstrike-disruptions-ground-planes-mcdonalds-london-stock-exchange/
+
+  - name: EWR runway 4L/22R closure
+    start: "2025-04-15"
+    end: "2025-06-01"
+    airports: [EWR]
+    status: proposed
+    notes: >-
+      Full closure for rehabilitation, planned to June 15 and reopened June 2. Night and weekend
+      closures continued through 2025 and are not listed here.
+    sources:
+      - https://www.gpb.org/news/2025/06/02/runway-under-construction-at-newarks-beleaguered-airport-reopens-early
+      - https://api-prod.gothamist.com/news/runway-work-at-newark-wraps-up-early-but-flight-limits-and-delays-still-loom
+
+  - name: EWR radar and communication outage
+    start: "2025-04-28"
+    end: "2025-04-28"
+    airports: [EWR]
+    status: proposed
+    notes: Philadelphia TRACON lost radar and radio contact with Newark traffic for about 90 seconds.
+    sources:
+      - https://www.gpb.org/news/2025/06/02/runway-under-construction-at-newarks-beleaguered-airport-reopens-early
+
+  - name: EWR radar outage (second)
+    start: "2025-05-09"
+    end: "2025-05-11"
+    airports: [EWR]
+    status: proposed
+    notes: Sources disagree whether the second failure was on May 9 or May 11; both days included.
+    sources:
+      - https://www.gpb.org/news/2025/06/02/runway-under-construction-at-newarks-beleaguered-airport-reopens-early
+
+  - name: Federal government shutdown
+    start: "2025-10-01"
+    end: "2025-11-12"
+    airports: []
+    status: proposed
+    notes: Controllers worked unpaid; the funding bill was signed on the evening of November 12.
+    sources:
+      - https://www.cbsnews.com/news/faa-lifts-emergency-order-slashing-flights
+
+  - name: FAA-ordered flight reductions at 40 airports
+    start: "2025-11-07"
+    end: "2025-11-16"
+    airports: []
+    status: proposed
+    notes: 4% from November 7, up to 6%, capped at 3% on November 14, lifted 06:00 ET November 17.
+    sources:
+      - https://www.cbsnews.com/news/faa-lifts-emergency-order-slashing-flights
+      - https://news.bgov.com/bloomberg-government-news/faa-lifts-all-remaining-flight-cuts-imposed-during-shutdown
