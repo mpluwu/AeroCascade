@@ -528,6 +528,19 @@ def validate_metar_command(
         raise typer.Exit(code=1)
 
 
+@report_app.command("data")
+def report_data() -> None:
+    """Write the full-window data report: rows, base rates, weather, missingness, METAR counts."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.reporting.data_report import build_data_report
+
+    configure_logging("report-data", level="WARNING")
+    settings = get_settings()
+    entries = build_data_report(settings)
+    typer.echo(f"{len(entries)} data report files in {settings.reports_path / 'assets' / 'data'}")
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.

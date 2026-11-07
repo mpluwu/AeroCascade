@@ -284,6 +284,9 @@ def build_assets(settings: Settings) -> list[Asset]:
         Asset(diagram, "component diagram, copied from docs/spec/01_architecture.md section 1")
     ]
     entries += data_overview(settings, settings.scope.sample_month, assets)
+    from cascade.reporting.data_report import build_data_report
+
+    entries += build_data_report(settings)
     from cascade.validate.datasets import summary_table
 
     summary = summary_table(settings.reports_path)

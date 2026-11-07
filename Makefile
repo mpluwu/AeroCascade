@@ -137,8 +137,8 @@ data-sample: ## Ingest and normalize the sample month (scope.sample_month)
 data-full: ## Ingest, validate and normalize the full window (T2.1 to T2.3)
 	$(call not_implemented,T2.1 to T2.3)
 
-data-report: ## Export the data report (T2.5)
-	$(call not_implemented,T2.5)
+data-report: ## Export the full-window data report to reports/assets/data/
+	$(UV_RUN) cascade report data
 
 events: ## Build the event log for the sample month and its neighbouring partitions
 	$(UV_RUN) cascade events build
