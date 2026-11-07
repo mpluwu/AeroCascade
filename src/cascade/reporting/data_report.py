@@ -81,6 +81,7 @@ class Anomaly:
     start: str
     end: str
     status: str = "proposed"
+    airports: tuple[str, ...] = ()  # empty means nationwide
 
 
 def load_anomalies(path: Path, *, confirmed_only: bool = False) -> list[Anomaly]:
@@ -98,6 +99,7 @@ def load_anomalies(path: Path, *, confirmed_only: bool = False) -> list[Anomaly]
             str(item["start"]),
             str(item["end"]),
             str(item.get("status", "proposed")),
+            tuple(str(code) for code in item.get("airports") or ()),
         )
         for item in loaded.get("anomalies") or []
     ]

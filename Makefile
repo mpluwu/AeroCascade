@@ -163,8 +163,8 @@ train: ## Train model v0 on the sample month and register it as the skeleton cha
 tune: ## Tune hyperparameters with Optuna (T3.8)
 	$(call not_implemented,T3.8)
 
-evaluate: ## Evaluate against baselines (T3.7)
-	$(call not_implemented,T3.7)
+evaluate: ## Fit and evaluate baselines B0-B3 into reports/eval/baselines (needs up-core for MLflow)
+	$(UV_RUN) cascade evaluate baselines
 
 ablations: ## Run the ablation study (T7.4)
 	$(call not_implemented,T7.4)

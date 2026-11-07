@@ -361,6 +361,26 @@ def train_skeleton_command(
     )
 
 
+@evaluate_app.command("baselines")
+def evaluate_baselines_command(
+    run_id: str = typer.Option("baselines", "--run-id", help="Report folder under reports/eval/."),
+    mlflow_logging: bool = typer.Option(
+        True,
+        "--mlflow/--no-mlflow",
+        help="Also log the report to the cascade-baselines experiment.",
+    ),
+) -> None:
+    """Fit B0 to B3 on train and evaluate them on valid and test (thresholds from valid)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.evaluate import evaluate_baselines
+
+    configure_logging("evaluate")
+    directory = evaluate_baselines(get_settings(), run_id, mlflow_logging)
+    typer.echo((directory / "summary.md").read_text(encoding="utf-8"))
+    typer.echo(f"report -> {directory}")
+
+
 def _instant(text: str) -> datetime:
     """Parse an ISO instant for a command option; a date alone means 00:00 UTC."""
     from datetime import UTC, datetime

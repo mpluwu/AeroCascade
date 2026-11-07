@@ -238,6 +238,7 @@ training:
   tuning: {enabled: true, n_trials: 25, timeout_min: 30}
   retrain_window_months: 24
   skeleton_train_days: 21      # model v0 (T1.6): days of scope.sample_month to train on, the rest validates
+  baseline_max_rows: 1000000   # B3 logistic regression trains on a seeded sample of this size (T3.7)
 
 registry:
   model_name: cascade-del15

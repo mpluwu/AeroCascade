@@ -275,6 +275,7 @@ class TrainingSettings(_Section):
     tuning: TuningSettings
     retrain_window_months: int
     skeleton_train_days: int = Field(gt=0, lt=31)
+    baseline_max_rows: int = Field(gt=0)
 
     @field_validator("horizon_sampling")
     @classmethod
