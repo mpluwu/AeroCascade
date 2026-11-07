@@ -132,6 +132,55 @@ def ingest_bts(
             typer.echo(f"{month}: {result.rows} in-scope rows, cached zip: {result.from_cache}")
 
 
+@ingest_app.command("metar")
+def ingest_metar(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+    stations: str = typer.Option(
+        "auto", "--stations", help="Comma list of IEM ids, or auto for every mapped station."
+    ),
+) -> None:
+    """Download IEM METAR one station-year at a time, with a sleep between requests."""
+    from cascade.common.config import get_settings
+    from cascade.common.http_client import HttpClient
+    from cascade.common.logs import configure_logging
+    from cascade.ingest.iem_metar import ingest_station_years, station_years
+    from cascade.normalize.metar import station_sids
+
+    configure_logging("ingest-metar")
+    settings = get_settings()
+    months = _months(start, end)
+    sids = station_sids(settings) if stations == "auto" else stations.split(",")
+    wanted = station_years(sids, months[0], months[-1])
+    with HttpClient(
+        settings.http,
+        cache_dir=settings.http_cache_path,
+        min_interval_s=settings.http.iem_sleep_s,
+    ) as client:
+        fetched, cached, failed = ingest_station_years(settings, client, wanted)
+    typer.echo(f"station-years: {fetched} fetched, {cached} already complete, {len(failed)} failed")
+    if failed:
+        typer.echo(f"failed: {', '.join(failed)}", err=True)
+        raise typer.Exit(code=1)
+
+
+@normalize_app.command("metar")
+def normalize_metar_command(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Build the normalized METAR table for every calendar year the months touch."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.normalize.metar import normalize_year
+
+    configure_logging("normalize-metar")
+    settings = get_settings()
+    for year in sorted({int(month[:4]) for month in _months(start, end)}):
+        rows, missing = normalize_year(settings, year)
+        typer.echo(f"{year}: {rows} observations; stations with no file: {missing or 'none'}")
+
+
 @normalize_app.command("flights")
 def normalize_flights_command(
     start: str | None = _START_OPTION,
