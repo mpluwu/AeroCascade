@@ -53,8 +53,7 @@ def dry_run(*targets: str) -> str:
 
 
 def test_workflow_runs_lint_typecheck_and_test_in_order() -> None:
-    # T1.10 adds "make smoke" to this list on purpose, together with the Makefile.
-    assert blocking_make_steps() == ["make lint", "make typecheck", "make test"]
+    assert blocking_make_steps() == ["make lint", "make typecheck", "make test", "make smoke"]
 
 
 def test_make_ci_runs_exactly_what_the_workflow_runs() -> None:

@@ -70,11 +70,12 @@ def run_processor(settings: Settings) -> None:  # pragma: no cover - exercised b
 
     from cascade.common.db import connect
     from cascade.events.bus import decode_event
-    from cascade.stream.health import touch_heartbeat
+    from cascade.stream.health import stop_on_sigterm, touch_heartbeat
     from cascade.stream.kafka_bus import KafkaBus, consumer_config, is_real
     from cascade.stream.messages import DeadLetter
     from cascade.stream.sim_runs import active_run
 
+    stop_on_sigterm()
     events_total = Counter("cascade_processor_events_total", "Replay events applied", ["type"])
     requests_total = Counter("cascade_processor_requests_total", "Scoring requests", ["trigger"])
     start_http_server(settings.stream.processor_metrics_port)
@@ -93,13 +94,20 @@ def run_processor(settings: Settings) -> None:  # pragma: no cover - exercised b
         consumer.assign([TopicPartition(topic, 0, run.start_offset)])
         core = ProcessorCore(settings, run.sim_run_id)
         pending = 0
+        last = None
         try:
             while not core.finished:
                 touch_heartbeat()
                 message = consumer.poll(stream.poll_timeout_s)
                 if not is_real(message):
+                    if pending and last is not None:
+                        # Caught up: commit now, which is how the replay sees the warm-up is done.
+                        bus.flush()
+                        consumer.commit(message=last, asynchronous=False)
+                        pending = 0
                     continue
                 assert message is not None
+                last = message
                 try:
                     event = decode_event(message.value() or b"")
                 except ValueError as error:

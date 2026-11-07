@@ -151,7 +151,7 @@ with float32 and horizon sampling; reduce `training.max_rows` if needed.
 ## 6. CI (GitHub Actions)
 - `ci.yml` on push and PR: checkout → setup uv (cache) → `make lint` → `make typecheck` →
   `make test` (coverage report; ≥ 70% on `common/ events/ features/ rotation/`) → `make smoke`
-  (added by T1.10, when the pipeline it runs exists). `make ci` runs the same make commands locally,
+  (`scripts/smoke.py`, added by T1.10). `make ci` runs the same make commands locally,
   and `tests/unit/test_ci_workflow.py` fails if the two differ.
 - `integration.yml` (manual dispatch and nightly, optional): `make up-core`
   → `make test-integration` → logs on failure.

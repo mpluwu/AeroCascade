@@ -45,9 +45,8 @@ jobs:
       - run: make lint
       - run: make typecheck
       - run: make test
-
-      # T1.10 adds `make smoke` here and to `make ci`: 08 section 6 lists it, but the pipeline it runs
-      # does not exist until then.
+      # The whole pipeline on synthetic fixtures (scripts/smoke.py): no docker, no network.
+      - run: make smoke
 
       # Information only (08 section 11). The answer changes whenever an advisory is published, even
       # with no change in this repo, so it must not decide whether a commit is green. `uv audit` is

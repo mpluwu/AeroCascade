@@ -261,11 +261,12 @@ def run_scorer(settings: Settings) -> None:  # pragma: no cover - exercised by i
     from confluent_kafka import Consumer
     from prometheus_client import Counter, Histogram, start_http_server
 
-    from cascade.stream.health import touch_heartbeat
+    from cascade.stream.health import stop_on_sigterm, touch_heartbeat
     from cascade.stream.kafka_bus import KafkaBus, consumer_config, is_real
     from cascade.stream.messages import DeadLetter
     from cascade.stream.processor import DLQ_TOPIC, SCORING_TOPIC
 
+    stop_on_sigterm()
     predictions_total = Counter("cascade_scorer_predictions_total", "Predictions stored")
     dead_total = Counter("cascade_scorer_dead_letters_total", "Requests sent to the DLQ")
     batch_seconds = Histogram("cascade_scorer_batch_seconds", "Score and store one batch")

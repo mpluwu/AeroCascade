@@ -114,9 +114,10 @@ def run_label_sink(settings: Settings) -> None:  # pragma: no cover - exercised 
     from confluent_kafka import Consumer
 
     from cascade.events.bus import decode_event
-    from cascade.stream.health import touch_heartbeat
+    from cascade.stream.health import stop_on_sigterm, touch_heartbeat
     from cascade.stream.kafka_bus import consumer_config, is_real
 
+    stop_on_sigterm()
     consumer = Consumer(consumer_config(settings, LABEL_SINK_GROUP))
     consumer.subscribe([settings.replay.topic])
     try:

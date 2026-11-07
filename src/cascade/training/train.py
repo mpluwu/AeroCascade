@@ -99,6 +99,20 @@ def git_state(root: Path) -> tuple[str, str]:
     return sha.strip(), "true" if status.strip() else "false"
 
 
+def champion_exists(settings: Settings) -> bool:
+    """Whether the registry already has a champion, so ``--if-missing`` can skip training."""
+    from mlflow.exceptions import MlflowException
+
+    client = MlflowClient(tracking_uri=settings.mlflow.tracking_uri)
+    try:
+        client.get_model_version_by_alias(
+            settings.registry.model_name, settings.registry.champion_alias
+        )
+    except MlflowException:
+        return False
+    return True
+
+
 def lgbm_params(settings: Settings, objective: str, **extra: Any) -> dict[str, Any]:
     """Return LightGBM parameters from ``training.lgbm`` plus a fixed seed (golden rule 5)."""
     config = settings.training.lgbm

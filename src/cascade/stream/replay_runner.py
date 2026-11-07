@@ -69,6 +69,33 @@ def topic_end_offset(settings: Settings, topic: str) -> int:
     return int(high)
 
 
+def processor_caught_up(settings: Settings, topic: str, target: int, timeout_s: float) -> bool:
+    """Wait until the processor group has committed offset ``target``; return whether it did.
+
+    Pacing starts only after the processor has applied the warm-up. Otherwise the first simulated
+    minutes are scored late while it works through the backlog, which a live system never sees:
+    its history is loaded before it goes live. Reading committed offsets does not join the group.
+    """
+    from confluent_kafka import Consumer, TopicPartition
+
+    from cascade.stream.kafka_bus import consumer_config
+    from cascade.stream.processor import PROCESSOR_GROUP
+
+    consumer = Consumer(consumer_config(settings, PROCESSOR_GROUP))
+    deadline = time.monotonic() + timeout_s
+    try:
+        while time.monotonic() < deadline:
+            [committed] = consumer.committed(
+                [TopicPartition(topic, 0)], timeout=_WATERMARK_TIMEOUT_S
+            )
+            if committed.offset >= target:
+                return True
+            time.sleep(0.5)
+    finally:
+        consumer.close()
+    return False
+
+
 def run_replay(
     settings: Settings,
     start: datetime,
@@ -146,6 +173,13 @@ def run_replay(
         bus.publish(topic, *_encoded(start_marker))
         publish_all(bus, topic, warmup, None, stop_requested, settings.stream.replay_status_poll_s)
         bus.flush()
+        warmed_up = topic_end_offset(settings, topic)
+        if not processor_caught_up(
+            settings, topic, warmed_up, settings.stream.processor_ready_timeout_s
+        ):
+            log.warning(
+                "replay.processor_not_ready", sim_run_id=window.sim_run_id, offset=warmed_up
+            )
         pacer = Pacer(start=start, speed=speed, max_speed=max_speed)
         pacer.begin()
         with connect(settings.postgres) as connection:

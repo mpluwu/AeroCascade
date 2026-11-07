@@ -159,6 +159,7 @@ stream:                        # worker loops (chapter 06); operational only, so
   run_poll_s: 2                # how often an idle processor looks for a new sim run
   heartbeat_max_age_s: 60      # a worker whose heartbeat is older is reported unhealthy
   replay_status_poll_s: 2      # how often the replay producer checks for a stop request
+  processor_ready_timeout_s: 120  # replay waits this long for the processor to finish the warm-up
 
 dashboard:
   refresh_seconds: 5

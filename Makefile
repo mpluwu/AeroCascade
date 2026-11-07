@@ -65,14 +65,14 @@ test: ## Run unit tests with coverage; never needs docker
 	$(UV_RUN) pytest tests/unit --cov --cov-report=term-missing
 
 # Prerequisites and no recipe of its own: these are the blocking steps of .github/workflows/ci.yml, and
-# tests/unit/test_ci_workflow.py fails if the two lists ever differ. T1.10 adds smoke to both.
-ci: lint typecheck test ## Run the same checks as CI, in the same order; needs no docker and no .env
+# tests/unit/test_ci_workflow.py fails if the two lists ever differ.
+ci: lint typecheck test smoke ## Run the same checks as CI, in the same order; needs no docker and no .env
 
 test-integration: ## Run tests that need docker services; start them first with make up-core
 	$(UV_RUN) pytest tests/integration -m integration
 
-smoke: ## Run the whole pipeline on synthetic fixtures, no docker (T1.10)
-	$(call not_implemented,T1.10)
+smoke: ## Run the whole pipeline on synthetic fixtures, no docker and no network
+	$(UV_RUN) python scripts/smoke.py
 
 # `up --wait` cannot judge a one-shot job with no dependents, and is wrong both ways (measured on
 # Compose 5.6.1): it fails with "exited (0)" if the job already finished, and calls it healthy if it
@@ -183,14 +183,19 @@ load-test: ## Run the serving load test (T4.6)
 demo-days: ## Find good demo days (T7.11)
 	$(call not_implemented,T7.11)
 
-demo-skeleton: ## Run the Phase 1 thin demo (T1.10)
-	$(call not_implemented,T1.10)
+# Every step is safe to repeat: downloads and a registered champion are kept, the rest is rebuilt.
+demo-skeleton: ## One command end to end: data, model, stack, a 6-hour replay at 300x, latency, assets
+	$(MAKE) data-sample events features up-core
+	$(UV_RUN) cascade train skeleton --if-missing
+	$(MAKE) up-stream
+	$(UV_RUN) cascade demo skeleton
+	$(MAKE) report-assets
 
 demo: ## Run the scripted full demo (T7.11)
 	$(call not_implemented,T7.11)
 
-report-assets: ## Export figures, tables and metrics for the reports (T6.1)
-	$(call not_implemented,T6.1)
+report-assets: ## Export the figures, tables and metrics that exist so far (completed by T6.1)
+	$(UV_RUN) cascade report assets
 
 dvc-repro: ## Rebuild data artifacts with DVC (T2.6)
 	$(call not_implemented,T2.6)

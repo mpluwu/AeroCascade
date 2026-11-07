@@ -25,6 +25,7 @@ SUBPACKAGES = (
     "stream",
     "monitoring",
     "dashboard",
+    "reporting",
 )
 
 # Import names of what the extras bring in; an image with only the base dependencies has none.

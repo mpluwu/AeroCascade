@@ -15,7 +15,7 @@ from cascade.events.bus import InMemoryBus, decode_event, encode_event
 from cascade.events.schemas import EventEnvelope, EventType, make_event
 from cascade.features.engine import FeatureEngine
 from cascade.features.schema import FEATURE_NAMES
-from cascade.stream.health import heartbeat_age_s, touch_heartbeat
+from cascade.stream.health import heartbeat_age_s, stop_on_sigterm, touch_heartbeat
 from cascade.stream.label_sink import statements_for
 from cascade.stream.messages import ScoringRequest, scoring_request
 from cascade.stream.processor import ProcessorCore
@@ -396,3 +396,17 @@ def test_heartbeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     age = heartbeat_age_s()
     assert age is not None and 0 <= age < 5
     assert not math.isnan(age)
+
+
+def test_sigterm_becomes_a_clean_exit() -> None:
+    # A worker is PID 1 in its container, where SIGTERM is ignored without a handler.
+    import os
+    import signal
+
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        stop_on_sigterm()
+        with pytest.raises(SystemExit):
+            os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous)

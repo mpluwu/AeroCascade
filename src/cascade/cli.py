@@ -247,14 +247,20 @@ def train_skeleton_command(
     register: bool = typer.Option(
         True, "--register/--no-register", help="Register the model and move the champion alias."
     ),
+    if_missing: bool = typer.Option(
+        False, "--if-missing", help="Do nothing when a champion is already registered."
+    ),
 ) -> None:
     """Train model v0 on one month, log it to MLflow and register it as the skeleton champion."""
     from cascade.common.config import get_settings
     from cascade.common.logs import configure_logging
-    from cascade.training.train import train_skeleton
+    from cascade.training.train import champion_exists, train_skeleton
 
     configure_logging("train-skeleton")
     settings = get_settings()
+    if if_missing and champion_exists(settings):
+        typer.echo("a champion is registered already; nothing to train")
+        return
     result = train_skeleton(settings, month, register=register)
     primary = settings.prediction.primary_horizon_min
     typer.echo(
@@ -365,6 +371,56 @@ def stream_healthcheck() -> None:
     if age is None or age > get_settings().stream.heartbeat_max_age_s:
         typer.echo(f"heartbeat {'missing' if age is None else f'{age:.0f} s old'}", err=True)
         raise typer.Exit(code=1)
+
+
+@demo_app.command("skeleton")
+def demo_skeleton(
+    start: str = typer.Option(
+        "2026-07-15T10:00Z", "--start", help="Simulated start of the replay."
+    ),
+    hours: float = typer.Option(6.0, "--hours", help="Simulated hours to replay."),
+    speed: float = typer.Option(300.0, "--speed", help="Simulated seconds per wall second."),
+) -> None:
+    """Replay a window through the running stack, then measure trigger-to-visible latency."""
+    import json
+    from datetime import timedelta
+
+    from cascade.common.config import get_settings
+    from cascade.common.fileio import atomic_write
+    from cascade.common.logs import configure_logging
+    from cascade.stream.latency import THRESHOLD_S, measure, wait_until_drained
+    from cascade.stream.replay_runner import run_replay
+
+    configure_logging("demo-skeleton", level="WARNING")
+    settings = get_settings()
+    first = _instant(start)
+    sim_run_id = run_replay(settings, first, first + timedelta(hours=hours), speed)
+    count = wait_until_drained(settings, sim_run_id, quiet_s=5.0, timeout_s=120.0)
+    result = measure(settings, sim_run_id)
+    path = settings.reports_path / "assets" / "skeleton_latency.json"
+    with atomic_write(path) as temp:
+        temp.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+    typer.echo(f"run {sim_run_id}: {count} predictions stored")
+    typer.echo(
+        f"trigger to visible: p50 {result['p50_s']} s, p95 {result['p95_s']} s, "
+        f"max {result['max_s']} s; {result['share_within_5s']:.1%} within {THRESHOLD_S:g} s"
+    )
+    typer.echo("dashboard: http://localhost:8501   predictions: cascade.predictions in Postgres")
+    if result["max_s"] > THRESHOLD_S:
+        raise typer.Exit(code=1)
+
+
+@report_app.command("assets")
+def report_assets() -> None:
+    """Write the report assets available so far and their MANIFEST.md."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.reporting.assets import build_assets
+
+    configure_logging("report-assets", level="WARNING")
+    settings = get_settings()
+    entries = build_assets(settings)
+    typer.echo(f"{len(entries)} assets in {settings.reports_path / 'assets'}")
 
 
 @kafka_app.command("create-topics")

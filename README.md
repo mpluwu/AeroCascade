@@ -17,7 +17,8 @@ system package.
 make setup   # uv venv with all extras, pre-commit hooks
 make lint    # ruff check and ruff format --check
 make test    # unit tests with coverage; never needs docker
-make ci      # lint, typecheck and test: exactly the blocking steps of the CI workflow
+make ci      # lint, typecheck, test and smoke: exactly the blocking steps of the CI workflow
+make smoke   # the whole pipeline on synthetic fixtures in a temporary directory, about 5 s
 make         # lists every target and which task delivers the ones that are still stubs
 ```
 
@@ -76,6 +77,9 @@ docker.
 
 ### Data, model and a replay
 
+`make demo-skeleton` does all of the following in one command and then measures how many seconds a
+prediction takes to appear after its trigger (`reports/assets/skeleton_latency.json`). Step by step:
+
 ```bash
 make data-sample   # BTS + METAR for scope.sample_month: download, reference, normalize (~15 min first time)
 make events        # time-ordered event log
@@ -84,6 +88,7 @@ make train         # model v0, registered as cascade-del15@champion (needs make 
 make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
 make replay-stop   # ends the active run with RUN_END(aborted)
+make report-assets # figures, tables and metrics so far, listed in reports/assets/MANIFEST.md
 ```
 
 The replay producer runs on the host and reads `data/events/`. Predictions land in

@@ -371,6 +371,7 @@ class StreamSettings(_Section):
     run_poll_s: float = Field(gt=0)
     heartbeat_max_age_s: float = Field(gt=0)
     replay_status_poll_s: float = Field(gt=0)
+    processor_ready_timeout_s: float = Field(gt=0)
 
 
 class DashboardSettings(_Section):
