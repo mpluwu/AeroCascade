@@ -331,6 +331,32 @@ def train_dataset() -> None:
         )
 
 
+@train_app.command("model")
+def train_model_command(
+    tune: bool | None = typer.Option(
+        None, "--tune/--no-tune", help="Optuna search. Default: training.tuning.enabled."
+    ),
+    register: bool = typer.Option(
+        True, "--register/--no-register", help="Register the model as the challenger."
+    ),
+) -> None:
+    """Train M1 on the dataset splits, evaluate it with the baselines, register a challenger."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.model import train_model
+
+    configure_logging("train-model")
+    settings = get_settings()
+    result = train_model(settings, tune, register)
+    primary = settings.prediction.primary_horizon_min
+    typer.echo((result.report / "summary.md").read_text(encoding="utf-8"))
+    typer.echo(
+        f"run {result.run_id}, version {result.model_version or 'not registered'}, "
+        f"test PR-AUC h{primary} {result.metrics[f'test_pr_auc_h{primary}']:.4f}, "
+        f"report -> {result.report}"
+    )
+
+
 @train_app.command("skeleton")
 def train_skeleton_command(
     month: str | None = typer.Option(None, "--month", help="YYYY-MM. Default: the sample month."),

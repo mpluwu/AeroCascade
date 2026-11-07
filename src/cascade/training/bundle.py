@@ -10,11 +10,17 @@ Artifacts: ``classifier.txt`` (LightGBM), ``calibrator.pkl`` (isotonic), ``q50.t
 
 Rules applied on every prediction:
 
-* a request built for another feature schema is refused (``SchemaMismatchError``), as is one missing
-  a feature column, because a silently misaligned vector gives confident wrong scores;
+* a request built for another feature schema is refused (``SchemaMismatchError``): another schema
+  version, another schema hash (the category lists differ), or a missing feature column. A silently
+  misaligned vector gives confident wrong scores;
 * the quantile models carry no monotone constraint (LightGBM refuses one for this objective, see
   project notes), so ``q50 >= 0`` and ``q90 >= q50`` are enforced here;
 * the calibrated probability is clipped to [0, 1].
+
+``explain`` (on the unwrapped model, ``model.unwrap_python_model().explain``) returns the top-k
+LightGBM contributions (``pred_contrib``, SHAP values for trees) in log-odds space. They add up to
+the classifier's raw score; calibration is a non-decreasing map applied afterwards, so it never
+reverses which features pushed a flight's risk up or down.
 """
 
 from __future__ import annotations
@@ -48,6 +54,41 @@ class SchemaMismatchError(ValueError):
     """The input does not match the feature schema the model was trained on."""
 
 
+_EPSILON = 1e-7
+
+
+@dataclass(frozen=True)
+class PlattCalibrator:
+    """Platt scaling: a logistic regression on the classifier's log-odds.
+
+    Isotonic regression is the default calibrator; Platt's two parameters are steadier when a
+    horizon has few positives (chapter 05 section 3), so training compares them in that case.
+    Pickled into ``calibrator.pkl`` like the isotonic model, with the same ``predict``.
+    """
+
+    coef: float
+    intercept: float
+
+    @staticmethod
+    def logit(raw: np.ndarray) -> np.ndarray:
+        """Return the log-odds of probabilities, clipped away from 0 and 1."""
+        p = np.clip(np.asarray(raw, dtype=float), _EPSILON, 1 - _EPSILON)
+        return np.asarray(np.log(p / (1 - p)))
+
+    @classmethod
+    def fit(cls, raw: np.ndarray, y: np.ndarray) -> PlattCalibrator:
+        """Fit on validation scores and labels, without regularisation."""
+        from sklearn.linear_model import LogisticRegression
+
+        model = LogisticRegression(C=1e6, max_iter=1000)
+        model.fit(cls.logit(raw).reshape(-1, 1), np.asarray(y))
+        return cls(float(model.coef_[0, 0]), float(model.intercept_[0]))
+
+    def predict(self, raw: np.ndarray) -> np.ndarray:
+        """Return calibrated probabilities."""
+        return np.asarray(1 / (1 + np.exp(-(self.coef * self.logit(raw) + self.intercept))))
+
+
 @dataclass
 class ModelParts:
     """The loaded pieces of one bundle."""
@@ -78,10 +119,20 @@ def load_parts(paths: dict[str, str]) -> ModelParts:
     )
 
 
-def check_input(frame: pd.DataFrame, schema: dict[str, Any], version: str | None) -> None:
-    """Refuse another schema version or missing feature columns."""
+def check_input(
+    frame: pd.DataFrame,
+    schema: dict[str, Any],
+    version: str | None,
+    schema_hash: str | None = None,
+) -> None:
+    """Refuse another schema version or hash, or missing feature columns."""
     if version is not None and version != schema["version"]:
         raise SchemaMismatchError(f"model expects {schema['version']}, request has {version}")
+    if schema_hash is not None and schema_hash != schema["schema_hash"]:
+        expected = str(schema["schema_hash"])[:12]
+        raise SchemaMismatchError(
+            f"model expects schema hash {expected}, request has {schema_hash[:12]}"
+        )
     missing = [name for name in schema["features"] if name not in frame.columns]
     if missing:
         raise SchemaMismatchError(f"missing feature columns: {missing[:5]} ({len(missing)} total)")
@@ -100,6 +151,41 @@ def predict_frame(parts: ModelParts, features: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def explain_frame(parts: ModelParts, features: pd.DataFrame, top_k: int) -> list[dict[str, Any]]:
+    """Return, per row, the base log-odds and the ``top_k`` largest contributions by size.
+
+    Ties in size keep schema order, so the answer is the same on every call.
+    """
+    names = list(parts.schema["features"])
+    matrix = model_frame(features, parts.categories)
+    contributions = np.asarray(parts.classifier.predict(matrix, pred_contrib=True))
+    values, base = contributions[:, :-1], contributions[:, -1]
+    order = np.argsort(-np.abs(values), axis=1, kind="stable")[:, :top_k]
+    explained = []
+    for row, columns in enumerate(order):
+        explained.append(
+            {
+                "base_log_odds": float(base[row]),
+                "contributions": [
+                    {
+                        "feature": names[column],
+                        "value": _plain(matrix.iat[row, column]),
+                        "contribution": float(values[row, column]),
+                    }
+                    for column in columns
+                ],
+            }
+        )
+    return explained
+
+
+def _plain(value: Any) -> Any:
+    """Return a JSON-ready feature value: NaN and missing codes become ``None``."""
+    if value is None or (isinstance(value, float) and np.isnan(value)) or pd.isna(value):
+        return None
+    return value if isinstance(value, str) else float(value)
+
+
 class CascadeModel(PythonModel):  # type: ignore[misc]
     """MLflow wrapper around ``ModelParts``; see the module docstring for its rules."""
 
@@ -112,10 +198,23 @@ class CascadeModel(PythonModel):  # type: ignore[misc]
     def predict(
         self, context: Any, model_input: pd.DataFrame, params: dict[str, Any] | None = None
     ) -> pd.DataFrame:
-        """Score raw feature rows; ``params["feature_schema_version"]`` is checked when given."""
-        version = (params or {}).get("feature_schema_version")
-        check_input(model_input, self.parts.schema, version)
+        """Score raw feature rows.
+
+        ``params["feature_schema_version"]`` and ``params["schema_hash"]`` are checked when given.
+        """
+        given = params or {}
+        check_input(
+            model_input,
+            self.parts.schema,
+            given.get("feature_schema_version"),
+            given.get("schema_hash"),
+        )
         return predict_frame(self.parts, model_input)
+
+    def explain(self, model_input: pd.DataFrame, top_k: int = 5) -> list[dict[str, Any]]:
+        """Return each row's top ``top_k`` log-odds contributions (see the module docstring)."""
+        check_input(model_input, self.parts.schema, None)
+        return explain_frame(self.parts, model_input, top_k)
 
 
 def schema_document(categories: dict[str, list[str]], schema_hash: str) -> dict[str, Any]:

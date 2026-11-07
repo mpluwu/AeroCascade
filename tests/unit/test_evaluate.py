@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,7 +14,6 @@ import pytest
 from sklearn.metrics import average_precision_score
 
 from cascade.common.config import Settings, load_settings
-from cascade.features.schema import CATEGORICAL_FEATURES, FEATURE_NAMES
 from cascade.reporting.data_report import Anomaly
 from cascade.training.baselines import fit_baselines
 from cascade.training.dataset import dataset_path
@@ -34,46 +34,7 @@ from cascade.training.evaluate import (
 
 START = datetime(2026, 1, 5, tzinfo=UTC)
 HORIZONS = (240, 180, 120, 60, 30)
-
-
-def frame_of(flights: int, days: int, seed: int) -> pd.DataFrame:
-    """Synthetic split: every flight at every horizon, a label driven by ``prop_delay_est_min``."""
-    rng = np.random.default_rng(seed)
-    rows = []
-    for day in range(days):
-        for number in range(flights):
-            dep = START + timedelta(days=day, hours=6 + number % 14, minutes=number)
-            rows.append((f"F{day:02d}_{number:03d}", dep))
-    base = pd.DataFrame(rows, columns=["flight_id", "sched_dep_utc"])
-    count = len(base)
-    features = {name: rng.normal(size=count) for name in FEATURE_NAMES}
-    features["prop_delay_est_min"] = rng.exponential(20, size=count)
-    features["sched_dep_hour_local"] = base["sched_dep_utc"].dt.hour.astype(float).to_numpy()
-    features["origin_hour_del15_rate_12m"] = rng.uniform(0.1, 0.4, size=count)
-    features["o_fltcat"] = rng.integers(0, 4, size=count).astype(float)
-    features["leg_index_of_day"] = rng.integers(1, 7, size=count).astype(float)
-    features["origin_is_hub"] = rng.integers(0, 2, size=count).astype(float)
-    features["origin"] = rng.choice(["SFO", "EWR", "XYZ"], size=count)
-    features["dest"] = rng.choice(["DEN", "ORD", "ABC"], size=count)
-    features["carrier"] = np.full(count, "UA")
-    for name in CATEGORICAL_FEATURES:
-        features[name] = pd.Series(features[name], dtype="object")
-    flights_frame = pd.concat([base, pd.DataFrame(features).drop(columns="horizon_min")], axis=1)
-    risk = 1 / (1 + np.exp(-(flights_frame["prop_delay_est_min"].to_numpy() - 30) / 8))
-    flights_frame["y_del15"] = (rng.uniform(size=count) < risk).astype(np.int8)
-    flights_frame["y_dep_delay_min"] = np.where(
-        flights_frame["y_del15"] == 1, rng.uniform(15, 120, size=count), rng.uniform(-5, 14, count)
-    )
-    expanded = []
-    for horizon in HORIZONS:
-        part = flights_frame.copy()
-        part["horizon_min"] = float(horizon)
-        part["snapshot_time"] = part["sched_dep_utc"] - timedelta(minutes=horizon)
-        part["max_source_time"] = part["snapshot_time"]
-        part["trigger"] = "time"
-        part["tail_number"] = "N1"
-        expanded.append(part)
-    return pd.concat(expanded, ignore_index=True)
+SplitMaker = Callable[..., pd.DataFrame]
 
 
 @pytest.fixture
@@ -82,8 +43,8 @@ def settings() -> Settings:
 
 
 @pytest.fixture(scope="module")
-def splits() -> dict[str, pd.DataFrame]:
-    return {"valid": frame_of(60, 4, seed=1), "test": frame_of(60, 4, seed=2)}
+def splits(make_split: SplitMaker) -> dict[str, pd.DataFrame]:
+    return {"valid": make_split(60, 4, seed=1), "test": make_split(60, 4, seed=2)}
 
 
 def test_at_threshold_counts_and_zero_precision() -> None:
@@ -248,8 +209,8 @@ def test_report_files_and_tables_only_summary(
     assert (errors.groupby(["model", "error"]).size() <= 20).all()
 
 
-def test_baselines_follow_their_definitions(settings: Settings) -> None:
-    train = frame_of(80, 5, seed=4)
+def test_baselines_follow_their_definitions(make_split: SplitMaker, settings: Settings) -> None:
+    train = make_split(80, 5, seed=4)
     train.loc[train.index[:50], "origin_hour_del15_rate_12m"] = np.nan
     baselines = {b.name: b for b in fit_baselines(train, settings)}
     prior = train["y_del15"].mean()
@@ -268,9 +229,9 @@ def test_baselines_follow_their_definitions(settings: Settings) -> None:
 
 
 def test_b3_scores_in_chunks_without_changing_a_score(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+    make_split: SplitMaker, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    train = frame_of(80, 5, seed=4)
+    train = make_split(80, 5, seed=4)
     b3 = next(b for b in fit_baselines(train, settings) if b.name == "B3")
     whole = b3.score(train)
     monkeypatch.setattr("cascade.training.baselines.SCORE_CHUNK", 7)
@@ -278,19 +239,21 @@ def test_b3_scores_in_chunks_without_changing_a_score(
     assert len(b3.score(train.head(0))) == 0
 
 
-def test_b3_learns_the_planted_signal(settings: Settings) -> None:
-    train = frame_of(80, 5, seed=5)
-    test = frame_of(80, 2, seed=6)
+def test_b3_learns_the_planted_signal(make_split: SplitMaker, settings: Settings) -> None:
+    train = make_split(80, 5, seed=5)
+    test = make_split(80, 2, seed=6)
     b3 = next(b for b in fit_baselines(train, settings) if b.name == "B3")
     auc = average_precision_score(test["y_del15"], b3.score(test))
     assert auc > test["y_del15"].mean() + 0.2
 
 
-def test_evaluate_baselines_end_to_end_without_mlflow(settings: Settings) -> None:
+def test_evaluate_baselines_end_to_end_without_mlflow(
+    make_split: SplitMaker, settings: Settings
+) -> None:
     for split, frame in {
-        "train": frame_of(60, 5, seed=7),
-        "valid": frame_of(60, 3, seed=8),
-        "test": frame_of(60, 3, seed=9),
+        "train": make_split(60, 5, seed=7),
+        "valid": make_split(60, 3, seed=8),
+        "test": make_split(60, 3, seed=9),
     }.items():
         path = dataset_path(settings.data_path, split)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,13 +267,17 @@ def test_evaluate_baselines_end_to_end_without_mlflow(settings: Settings) -> Non
     assert (directory / "metrics.json").read_text() == first
 
 
-def test_the_arrow_path_fits_the_same_baselines_as_a_whole_frame(settings: Settings) -> None:
-    train = frame_of(60, 5, seed=10)
+def test_the_arrow_path_fits_the_same_baselines_as_a_whole_frame(
+    make_split: SplitMaker, settings: Settings
+) -> None:
+    train = make_split(60, 5, seed=10)
     path = dataset_path(settings.data_path, "train")
     path.parent.mkdir(parents=True, exist_ok=True)
     train.to_parquet(path, index=False)
     for split, seed in (("valid", 11), ("test", 12)):
-        frame_of(60, 2, seed=seed).to_parquet(dataset_path(settings.data_path, split), index=False)
+        make_split(60, 2, seed=seed).to_parquet(
+            dataset_path(settings.data_path, split), index=False
+        )
     small = settings.model_copy(
         update={"training": settings.training.model_copy(update={"baseline_max_rows": 500})}
     )

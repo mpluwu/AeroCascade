@@ -91,12 +91,12 @@ up-core: .env ## Build and start the core services; exits 0 only when all are he
 	done
 
 # Same pattern as up-core: build, then --wait on long-running services only. bento becomes healthy
-# only once it has loaded the champion, so `make train` must have registered one.
+# only once it has loaded the champion: the skeleton (`cascade train skeleton`) or a promoted M1.
 up-stream: up-core ## Start core plus bento and the stream workers; exits 0 only when all are healthy
 	$(COMPOSE_STREAM) build $(STREAM_LONG_RUNNING)
 	@$(COMPOSE_STREAM) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(STREAM_LONG_RUNNING) || { \
 		echo "make up-stream: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
-		echo "bento needs a champion in MLflow: run make train first." >&2; exit 1; }
+		echo "bento needs a champion in MLflow: run uv run cascade train skeleton first." >&2; exit 1; }
 
 up-observe: ## Start prometheus, grafana, alertmanager, kafka-exporter (T5.1)
 	$(call not_implemented,T5.1)
@@ -157,11 +157,11 @@ dataset: ## Build the train, valid and test splits from the snapshots (dvc stage
 stats: ## Compute the monthly statistics for the whole window (dvc stage stats)
 	$(UV_RUN) dvc repro stats
 
-train: ## Train model v0 on the sample month and register it as the skeleton champion (needs up-core)
-	$(UV_RUN) cascade train skeleton
+train: ## Train M1 (tuning per training.tuning.enabled), evaluate it, register a challenger (needs up-core)
+	$(UV_RUN) cascade train model
 
-tune: ## Tune hyperparameters with Optuna (T3.8)
-	$(call not_implemented,T3.8)
+tune: ## Train M1 with the Optuna search whatever the config says (needs up-core)
+	$(UV_RUN) cascade train model --tune
 
 evaluate: ## Fit and evaluate baselines B0-B3 into reports/eval/baselines (needs up-core for MLflow)
 	$(UV_RUN) cascade evaluate baselines
