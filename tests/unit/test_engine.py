@@ -64,7 +64,9 @@ def scheduled(
     )
 
 
-def gate_out(flight_id: str, when: datetime, delay: float, tail: str = "N1") -> EventEnvelope:
+def gate_out(
+    flight_id: str, when: datetime, delay: float, tail: str = "N1", origin: str = "X"
+) -> EventEnvelope:
     return make_event(
         EventType.FLIGHT_OUT,
         tail,
@@ -72,7 +74,7 @@ def gate_out(flight_id: str, when: datetime, delay: float, tail: str = "N1") -> 
         when,
         {
             "flight_id": flight_id,
-            "origin": "X",
+            "origin": origin,
             "dest": "Y",
             "act_out_utc": to_iso_utc(when),
             "dep_delay_min": delay,
@@ -457,10 +459,12 @@ def test_missing_tail_is_a_first_leg_with_nothing_propagated() -> None:
     assert math.isnan(snapshot.features["sched_turn_min"])
 
 
-def test_stub_groups_are_nan_and_min_turn_is_the_fallback() -> None:
+def test_without_stats_or_traffic_the_fallbacks_apply() -> None:
     snapshot = run([scheduled("L1", "AAA", "BBB", at("12:00"), at("14:00")), tick(at("13:00"))])[0]
-    assert math.isnan(snapshot.features["o_dep_delay_mean_60m"])
-    assert math.isnan(snapshot.features["route_del15_rate_12m"])
+    assert math.isnan(snapshot.features["o_dep_delay_mean_60m"])  # no gate-out in the last hour
+    assert snapshot.features["o_departures_60m"] == 0.0
+    assert snapshot.features["o_sched_deps_next_60m"] == 0.0  # its own departure is 60+ min away
+    assert math.isnan(snapshot.features["route_del15_rate_12m"])  # TableStats holds no rates
     assert snapshot.features["origin_min_turn_min"] == 35.0
 
 
@@ -534,3 +538,23 @@ def test_no_snapshot_reads_anything_from_its_future(events: list[EventEnvelope])
         assert snapshot.max_source_time <= snapshot.snapshot_time
         assert 0 <= snapshot.horizon_min <= window
         assert snapshot.snapshot_time <= snapshot.sched_dep_utc
+
+
+def test_gate_outs_at_the_origin_count_as_congestion_for_later_departures() -> None:
+    config = load_settings(prediction={"horizons_min": [30]})
+    snapshots = run(
+        [
+            scheduled("A", "AAA", "BBB", at("09:00"), at("10:00"), tail="N1"),
+            scheduled("B", "AAA", "CCC", at("09:20"), at("10:20"), tail="N2"),
+            scheduled("K", "AAA", "BBB", at("10:00"), at("11:00"), tail="N3"),
+            gate_out("A", at("09:10"), 10, tail="N1", origin="AAA"),
+            gate_out("B", at("09:40"), 20, tail="N2", origin="AAA"),
+            tick(at("10:00")),
+        ],
+        config,
+    )
+    snapshot = only(snapshots, "K", "time:h30")  # at 09:30: only A has left
+    assert snapshot.features["o_departures_60m"] == 1.0
+    assert snapshot.features["o_dep_delay_mean_60m"] == 10.0
+    assert snapshot.features["o_overdue_deps_now"] == 1.0  # B was due at 09:20
+    assert snapshot.max_source_time <= snapshot.snapshot_time

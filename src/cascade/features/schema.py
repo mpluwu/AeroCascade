@@ -4,10 +4,10 @@ The order here is the order of every feature vector, Parquet column set and mode
 records ``schema_hash`` when it is trained, and serving refuses a request built for another schema,
 so a change to any name, kind or category list has to bump ``FEATURE_SCHEMA_VERSION``.
 
-``STUB_FEATURES`` are the ones the engine does not compute yet and always leaves NaN: congestion
-arrives with T3.2, the 3-hour weather windows and the holiday window with T3.3. The statistics
-arrived with T3.1. They are in the schema already, so the vector's shape never changes and a model
-trained on v0 data simply learns nothing from them.
+``STUB_FEATURES`` are the ones the engine does not compute yet and always leaves NaN: the 3-hour
+weather windows and the holiday window, which arrive with T3.3. Statistics arrived with T3.1 and
+congestion with T3.2. Stubs are in the schema already, so the vector's shape never changes, and a
+model trained before they arrive simply learns nothing from them.
 """
 
 from __future__ import annotations
@@ -123,7 +123,6 @@ STUB_FEATURES: frozenset[str] = frozenset(
     {
         "is_holiday_window",
         *(f"{prefix}_{field}" for prefix in ("o", "d") for field in _WEATHER_FIELDS[12:15]),
-        *(spec.name for spec in FEATURES if spec.group == "congestion"),
     }
 )
 

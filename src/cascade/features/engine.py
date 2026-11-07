@@ -38,6 +38,7 @@ from cascade.common.config import Settings
 from cascade.common.timeutils import parse_utc
 from cascade.events.schemas import EventEnvelope, EventType
 from cascade.features.assemble import FeatureContext, FeatureValue, assemble_feature_vector
+from cascade.features.congestion import WINDOW_120, AirportTraffic, Arrival, Departure
 from cascade.features.schema import FEATURE_SCHEMA_VERSION
 from cascade.features.stats import StatsProvider, TableStats
 from cascade.features.weather import StationWeather, obs_from_payload
@@ -71,6 +72,7 @@ class EngineConfig:
     chain_lookback: timedelta
     metar_max_age: timedelta
     weather_lookback: timedelta
+    overdue_lookback: timedelta
     hubs: frozenset[str]
     metar_retrigger: bool
     min_turn_default_min: float
@@ -86,6 +88,7 @@ class EngineConfig:
             chain_lookback=timedelta(hours=settings.rotation.chain_lookback_hours),
             metar_max_age=timedelta(minutes=settings.features.metar_max_age_min),
             weather_lookback=timedelta(hours=settings.features.weather_lookback_hours),
+            overdue_lookback=timedelta(minutes=settings.features.overdue_lookback_min),
             hubs=frozenset(settings.scope.hubs),
             metar_retrigger=settings.prediction.metar_retrigger == "fltcat_change",
             min_turn_default_min=float(settings.rotation.min_turn_default_min),
@@ -158,6 +161,7 @@ class FeatureEngine:
     _open_by_origin: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     _closed: set[str] = field(default_factory=set)
     _stations: dict[str, StationWeather] = field(default_factory=dict)
+    _traffic: dict[str, AirportTraffic] = field(default_factory=dict)
     _last_fltcat: dict[str, float] = field(default_factory=dict)
     _triggers: list[tuple[datetime, str, str]] = field(default_factory=list)
     _group_time: datetime | None = None
@@ -276,6 +280,9 @@ class FeatureEngine:
         elif kind is EventType.METAR_OBSERVED:
             self._observe(payload, moment, event_triggers)
         elif kind in (EventType.FLIGHT_OUT, EventType.FLIGHT_IN, EventType.FLIGHT_CANCELLED):
+            # Airport queues come first: the payload names the airports, so a movement counts
+            # there even when the flight's schedule fell before the warm-up.
+            self._count_movement(kind, payload, moment)
             leg = self._legs.get(str(payload["flight_id"]))
             if leg is None:
                 self.counters.unknown_flight_events += 1
@@ -331,12 +338,30 @@ class FeatureEngine:
             if len(legs) > 1 and legs[-2].sort_key() > leg.sort_key():
                 legs.sort(key=Leg.sort_key)
         self._open_by_origin[leg.origin].add(flight_id)
+        self._airport(leg.origin).add_scheduled_out(leg)
+        self._airport(leg.dest).add_scheduled_in(leg)
         for horizon in self.config.horizons_min:
             when = leg.sched_dep - timedelta(minutes=horizon)
             if when < moment:
                 self.counters.triggers_in_the_past += 1
                 continue
             heapq.heappush(self._triggers, (when, flight_id, time_trigger(horizon)))
+
+    def _airport(self, code: str) -> AirportTraffic:
+        return self._traffic.setdefault(code, AirportTraffic())
+
+    def _count_movement(self, kind: EventType, payload: dict[str, Any], moment: datetime) -> None:
+        if kind is EventType.FLIGHT_OUT:
+            minutes = _optional_float(payload.get("dep_delay_minutes"))
+            if minutes is None:
+                minutes = max(0.0, float(payload["dep_delay_min"]))
+            self._airport(str(payload["origin"])).add_departure(
+                Departure(moment, minutes, bool(payload.get("del15")))
+            )
+        elif kind is EventType.FLIGHT_IN:
+            self._airport(str(payload["dest"])).add_arrival(
+                Arrival(moment, _optional_float(payload.get("arr_delay_min")))
+            )
 
     def _observe(
         self, payload: dict[str, Any], moment: datetime, event_triggers: set[tuple[str, str]]
@@ -405,6 +430,9 @@ class FeatureEngine:
             stats=self.stats,
             hubs=self.config.hubs,
             metar_max_age=self.config.metar_max_age,
+            origin_traffic=self._traffic.get(leg.origin),
+            dest_traffic=self._traffic.get(leg.dest),
+            overdue_lookback=self.config.overdue_lookback,
         )
         features = assemble_feature_vector(ctx)
         ctx.tracker.read(chain_sources)
@@ -451,3 +479,6 @@ class FeatureEngine:
         )
         for station in self._stations.values():
             station.evict_before(weather_cutoff)
+        traffic_cutoff = moment - max(WINDOW_120, self.config.overdue_lookback) - _EVICT_MARGIN
+        for airport in self._traffic.values():
+            airport.evict_before(traffic_cutoff)

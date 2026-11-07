@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from cascade.features.calendar import calendar_features, local_hour
-from cascade.features.congestion import congestion_features
+from cascade.features.congestion import AirportTraffic, congestion_features
 from cascade.features.rotation import rotation_features
 from cascade.features.schema import FEATURE_NAMES
 from cascade.features.stats import StatsProvider
@@ -48,6 +48,9 @@ class FeatureContext:
     stats: StatsProvider
     hubs: Collection[str]
     metar_max_age: timedelta
+    origin_traffic: AirportTraffic | None = None
+    dest_traffic: AirportTraffic | None = None
+    overdue_lookback: timedelta = timedelta(minutes=120)
     tracker: SourceTracker = field(init=False)
 
     def __post_init__(self) -> None:
@@ -66,7 +69,11 @@ def assemble_feature_vector(ctx: FeatureContext) -> dict[str, FeatureValue]:
         weather, stamp = weather_features(prefix, station, ctx.as_of, ctx.metar_max_age)
         values.update(weather)
         ctx.tracker.read([stamp])
-    values.update(congestion_features())
+    congestion, congestion_sources = congestion_features(
+        ctx.origin_traffic, ctx.dest_traffic, ctx.as_of, ctx.overdue_lookback
+    )
+    values.update(congestion)
+    ctx.tracker.read(congestion_sources)
     values.update(
         ctx.stats.features(ctx.leg.route_key, ctx.leg.origin, local_hour(ctx.leg), ctx.as_of)
     )
