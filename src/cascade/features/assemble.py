@@ -70,4 +70,5 @@ def assemble_feature_vector(ctx: FeatureContext) -> dict[str, FeatureValue]:
     values.update(
         ctx.stats.features(ctx.leg.route_key, ctx.leg.origin, local_hour(ctx.leg), ctx.as_of)
     )
+    ctx.tracker.read([ctx.stats.available_at(ctx.as_of)])
     return {name: values[name] for name in FEATURE_NAMES}

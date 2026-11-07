@@ -33,6 +33,16 @@ def env_file(tmp_path: Path) -> Path:
     return tmp_path / "test.env"
 
 
+@pytest.fixture(autouse=True)
+def real_default_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the data isolation of ``tests/conftest.py``: these tests check the config's own paths.
+
+    Nothing here reads or writes data, so the repo's ``data/`` stays untouched.
+    """
+    monkeypatch.delenv("CASCADE__PROJECT__DATA_DIR", raising=False)
+    monkeypatch.delenv("CASCADE__PROJECT__REPORTS_DIR", raising=False)
+
+
 def default_block() -> dict[str, Any]:
     """Parse the repo's config file."""
     loaded: dict[str, Any] = yaml.safe_load(DEFAULT_YAML.read_text(encoding="utf-8"))

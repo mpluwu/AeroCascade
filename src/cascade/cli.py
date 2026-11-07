@@ -256,6 +256,22 @@ def events_build(
         typer.echo(f"{result.month}: {result.rows} events, content hash {result.content_hash}")
 
 
+@features_app.command("stats")
+def features_stats(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Write the monthly statistics tables; month M uses only what was known before M."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.features.stats_job import build_stats
+
+    configure_logging("features-stats")
+    months = _months(start, end)
+    for result in build_stats(get_settings(), months[0], months[-1]):
+        typer.echo(f"{result.month}: {result.rows}, content hash {result.content_hash[:16]}")
+
+
 @features_app.command("backfill")
 def features_backfill(
     start: str | None = _START_OPTION,

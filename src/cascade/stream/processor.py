@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from cascade.common.config import Settings
 from cascade.common.logs import get_logger
 from cascade.common.timeutils import parse_utc
 from cascade.events.schemas import EventEnvelope, EventType
 from cascade.features.engine import FeatureEngine
+from cascade.features.stats import StatsProvider
 from cascade.stream.messages import ScoringRequest, scoring_request
 
 log = get_logger(__name__)
@@ -27,6 +28,22 @@ log = get_logger(__name__)
 PROCESSOR_GROUP = "cascade-processor"
 SCORING_TOPIC = "scoring.requests.v1"
 DLQ_TOPIC = "dlq.v1"
+
+
+def load_run_stats(settings: Settings, start: datetime, end: datetime) -> StatsProvider | None:
+    """Load the monthly statistics a run needs, from warm-up to end, as the backfill does.
+
+    The same tables in batch and streaming are part of parity (ADR-002). A run without them on disk
+    falls back to the documented defaults and says so.
+    """
+    from cascade.common.timeutils import month_range
+    from cascade.features.stats_job import load_monthly_stats
+
+    first = (start - timedelta(hours=settings.replay.warmup_hours)).strftime("%Y-%m")
+    stats = load_monthly_stats(settings, month_range(first, end.strftime("%Y-%m")))
+    if stats is None:
+        log.warning("processor.run_without_stats", start=start.isoformat(), end=end.isoformat())
+    return stats
 
 
 @dataclass
@@ -46,8 +63,12 @@ class ProcessorCore:
             return []
         if event.event_type is EventType.RUN_START:
             start: datetime = parse_utc(str(event.payload["sim_start"]))
+            end: datetime = parse_utc(str(event.payload["sim_end"]))
             self.engine = FeatureEngine.from_settings(
-                self.settings, suppress_before=start, sim_run_id=self.sim_run_id
+                self.settings,
+                stats=load_run_stats(self.settings, start, end),
+                suppress_before=start,
+                sim_run_id=self.sim_run_id,
             )
             return []
         if self.engine is None:

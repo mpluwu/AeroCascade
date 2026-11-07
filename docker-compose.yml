@@ -248,6 +248,9 @@ services:
     restart: unless-stopped
     command: ["cascade", "stream", "processor"]
     ports: ["127.0.0.1:8001:8001"]
+    # The monthly statistics the engine reads, the same files the batch backfill reads (parity).
+    volumes:
+      - ./data/features/stats:/app/data/features/stats:ro
     environment:
       CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
       CASCADE__POSTGRES__HOST: postgres

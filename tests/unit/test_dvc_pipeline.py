@@ -21,7 +21,7 @@ def stages() -> dict[str, dict[str, Any]]:
     return found
 
 
-def test_stages_follow_the_spec_order_up_to_the_event_log() -> None:
+def test_stages_follow_the_spec_order() -> None:
     assert list(stages()) == [
         "ingest_bts",
         "ref_airports",
@@ -29,6 +29,7 @@ def test_stages_follow_the_spec_order_up_to_the_event_log() -> None:
         "normalize_flights",
         "normalize_metar",
         "build_events",
+        "stats",
     ]
 
 

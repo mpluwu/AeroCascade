@@ -148,8 +148,8 @@ events: ## Build the event log for the sample month and its neighbouring partiti
 features: ## Backfill feature snapshots for the sample month
 	$(UV_RUN) cascade features backfill
 
-stats: ## Compute the monthly stats (T3.1)
-	$(call not_implemented,T3.1)
+stats: ## Compute the monthly statistics for the whole window (dvc stage stats)
+	$(UV_RUN) dvc repro stats
 
 train: ## Train model v0 on the sample month and register it as the skeleton champion (needs up-core)
 	$(UV_RUN) cascade train skeleton

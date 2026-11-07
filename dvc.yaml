@@ -1,4 +1,4 @@
-# Data pipeline through the event log (T2.6). `make dvc-repro` runs it, `make dvc-push` stores the
+# Data pipeline through the event log (T2.6) and the monthly statistics (T3.1). `make dvc-repro` runs it, `make dvc-push` stores the
 # outputs in MinIO (s3://dvc). Feature and model stages join with T3.5 and later.
 #
 # What is tracked and why:
@@ -105,3 +105,20 @@ stages:
           - scope.data_end
     outs:
       - data/events
+
+  stats:
+    cmd: cascade features stats --start ${scope.data_start} --end ${scope.data_end}
+    deps:
+      - data/processed/flights
+      - src/cascade/features/stats_job.py
+    params:
+      - configs/default.yaml:
+          - features.stats_lookback_months
+          - features.stats_min_count
+          - features.stats_prior_weight
+          - rotation
+          - prediction.delay_threshold_min
+          - scope.data_start
+          - scope.data_end
+    outs:
+      - data/features/stats

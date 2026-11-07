@@ -219,3 +219,37 @@ stages:
       md5: ba8ecf6dd2068a6a71d8f4fa269e19cb.dir
       size: 1122865610
       nfiles: 46
+  stats:
+    cmd: cascade features stats --start 2023-01 --end 2026-08
+    deps:
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: src/cascade/features/stats_job.py
+      hash: md5
+      md5: e1e1a90a0de8ce78066a7a157c1ab8b6
+      size: 14095
+    params:
+      configs/default.yaml:
+        features.stats_lookback_months: 12
+        features.stats_min_count: 30
+        features.stats_prior_weight: 50
+        prediction.delay_threshold_min: 15
+        rotation:
+          max_turn_hours: 12
+          chain_lookback_hours: 24
+          min_turn_default_min: 35
+          min_turn_bounds_min:
+          - 25
+          - 60
+          min_turn_quantile: 0.1
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+    outs:
+    - path: data/features/stats
+      hash: md5
+      md5: c10cd35c766ecbf1bd59c230da6a1ef1.dir
+      size: 2383270
+      nfiles: 176

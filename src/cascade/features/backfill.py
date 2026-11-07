@@ -4,6 +4,9 @@ This is the same ``FeatureEngine`` the streaming processor runs, fed from Parque
 (golden rule 4). Each flight month starts ``replay.warmup_hours`` early, so a flight departing just
 after midnight on the 1st still sees its schedule, its inbound chain and recent weather.
 
+Statistics come from ``data/features/stats`` (``cascade features stats``); without them the engine
+uses the documented fallbacks and logs a warning.
+
 Snapshots go to ``data/features/snapshots/{YYYY-MM}.parquet`` by the flight's scheduled departure
 month in UTC, sorted in firing order. Rows are collected in column chunks: a month holds about half
 a million snapshots of 78 columns, and one Python dict per row would need gigabytes.
@@ -107,7 +110,12 @@ def run_backfill(settings: Settings, start: str, end: str) -> pd.DataFrame:
     events = read_events(settings.data_path, lower, upper)
     if events.empty:
         raise FileNotFoundError(f"no events for {start}..{end}: run `cascade events build` first")
-    engine = FeatureEngine.from_settings(settings)
+    from cascade.features.stats_job import load_monthly_stats
+
+    stats = load_monthly_stats(settings, month_range(lower.strftime("%Y-%m"), end))
+    if stats is None:
+        log.warning("features.backfill_without_stats", start=start, end=end)
+    engine = FeatureEngine.from_settings(settings, stats=stats)
     table = SnapshotTable()
     for snapshot in engine.run(iter_envelopes(events)):
         if month_start(start) <= snapshot.sched_dep_utc < upper:

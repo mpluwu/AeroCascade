@@ -88,3 +88,16 @@ def test_py_typed_marker_is_present() -> None:
 def test_hypothesis_runs_derandomized() -> None:
     # Guards tests/conftest.py: if the profile stopped loading, nothing else would fail visibly.
     assert hypothesis.settings().derandomize is True
+
+
+def test_tests_never_read_the_repo_data_directory() -> None:
+    # tests/conftest.py points data and reports at a temporary folder, so code that reads them
+    # implicitly (the processor loading statistics, for one) cannot depend on a developer's data.
+    from pathlib import Path
+
+    from cascade.common.config import load_settings
+
+    repo = Path(__file__).resolve().parents[2]
+    settings = load_settings()
+    assert settings.data_path != repo / "data"
+    assert settings.reports_path != repo / "reports"
