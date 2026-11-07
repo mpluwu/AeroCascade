@@ -181,9 +181,10 @@ with float32 and horizon sampling; reduce `training.max_rows` if needed.
 - Expected-output files for the worked propagation examples.
 
 ## 9. DVC
-- `dvc.yaml` stages: `ingest_bts → ref_airports → ingest_metar → normalize → validate →
-  build_events → backfill_features → stats → train → evaluate`, with `deps`, `outs` and `params`
-  read from `configs/default.yaml` sections.
+- `dvc.yaml` stages: `ingest_bts → ref_airports → ingest_metar → normalize_flights,
+  normalize_metar → build_events` (T2.6), later `→ backfill_features → stats → train → evaluate`,
+  with `deps`, `outs` and `params` read from `configs/default.yaml` sections. Validation runs inside
+  the normalize stages, so a partition is written only after its critical rules pass.
 - Remote: MinIO `s3://dvc` (`endpointurl http://localhost:9000`, credentials from env).
 - Raw downloads are re-creatable from manifests; track processed outputs, events and features.
 

@@ -1,0 +1,107 @@
+# Data pipeline through the event log (T2.6). `make dvc-repro` runs it, `make dvc-push` stores the
+# outputs in MinIO (s3://dvc). Feature and model stages join with T3.5 and later.
+#
+# What is tracked and why:
+# * raw downloads are not: they are re-creatable from the manifests, and BTS zips alone are 1.8 GB.
+#   The manifests are tracked without a cache copy (`cache: false`) and are never deleted
+#   (`persist: true`), because they are append-only ledgers that a stage adds to;
+# * interim, reference, processed, quarantine and event files are tracked and pushed, so a
+#   teammate can pull exactly the data a model was trained on (golden rule 7).
+#
+# Validation runs inside the normalize stages: a partition is written only if its critical rules
+# pass, so there is no separate validate stage (project notes).
+vars:
+  - configs/default.yaml:scope
+
+stages:
+  ingest_bts:
+    cmd: cascade ingest bts --start ${scope.stats_start} --end ${scope.data_end}
+    deps:
+      - src/cascade/ingest/bts.py
+      - src/cascade/ingest/manifest.py
+    params:
+      - configs/default.yaml:
+          - scope.carriers
+          - scope.stats_start
+          - scope.data_end
+    outs:
+      - data/interim/bts_filtered
+      - data/manifests/bts.jsonl:
+          cache: false
+          persist: true
+
+  ref_airports:
+    cmd: cascade ref airports
+    deps:
+      - data/interim/bts_filtered
+      - configs/station_overrides.yaml
+      - src/cascade/reference
+    params:
+      - configs/default.yaml:
+          - reference
+          - scope.data_start
+    outs:
+      - data/reference
+
+  ingest_metar:
+    cmd: cascade ingest metar --start ${scope.data_start} --end ${scope.data_end}
+    deps:
+      - data/reference/station_map.parquet
+      - src/cascade/ingest/iem_metar.py
+    params:
+      - configs/default.yaml:
+          - scope.data_start
+          - scope.data_end
+    outs:
+      - data/manifests/iem_metar.jsonl:
+          cache: false
+          persist: true
+
+  normalize_flights:
+    cmd: cascade normalize flights --start ${scope.stats_start} --end ${scope.data_end}
+    deps:
+      - data/interim/bts_filtered
+      - data/reference/airports.parquet
+      - src/cascade/normalize/flights.py
+      - src/cascade/validate
+    params:
+      - configs/default.yaml:
+          - scope.exclude_airports
+          - validation
+    outs:
+      - data/processed/flights
+      - data/quarantine/bts
+
+  normalize_metar:
+    cmd: cascade normalize metar --start ${scope.data_start} --end ${scope.data_end}
+    deps:
+      - data/manifests/iem_metar.jsonl
+      - data/reference/station_map.parquet
+      - src/cascade/normalize/metar.py
+      - src/cascade/validate
+    params:
+      - configs/default.yaml:
+          - events.metar_latency_min
+          - features.ceiling_cap_ft
+          - features.visibility_cap_sm
+          - validation
+          - scope.data_start
+          - scope.data_end
+    outs:
+      - data/processed/metar
+      - data/quarantine/metar
+
+  build_events:
+    cmd: cascade events build --start ${scope.data_start} --end ${scope.data_end}
+    deps:
+      - data/processed/flights
+      - data/processed/metar
+      - src/cascade/events/builder.py
+      - src/cascade/events/schemas.py
+    params:
+      - configs/default.yaml:
+          - events
+          - scope.data_start
+          - scope.data_end
+    outs:
+      - data/events

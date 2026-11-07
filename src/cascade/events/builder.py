@@ -312,20 +312,6 @@ def partition_path(data_path: Path, month: str) -> Path:
     return data_path / "events" / f"{month}.parquet"
 
 
-def _read_flights(data_path: Path, months: list[str]) -> pd.DataFrame:
-    """Read the processed flight months that exist; a missing neighbour is simply absent."""
-    from cascade.normalize.flights import processed_path
-
-    frames = [
-        pd.read_parquet(processed_path(data_path, month))
-        for month in months
-        if processed_path(data_path, month).is_file()
-    ]
-    if not frames:
-        raise FileNotFoundError(f"no processed flights for {months[0]}..{months[-1]}")
-    return pd.concat(frames, ignore_index=True)
-
-
 def _read_metar(data_path: Path, start: datetime, end: datetime) -> pd.DataFrame | None:
     """Read normalized METAR with ``available_at`` in ``[start, end)``; ``None`` if there is
     none."""
@@ -347,18 +333,47 @@ def _read_metar(data_path: Path, start: datetime, end: datetime) -> pd.DataFrame
 
 
 def build_event_log(settings: Settings, start: str, end: str) -> list[PartitionResult]:
-    """Write every partition that flight months ``start..end`` touch; safe to run again."""
+    """Write every partition that flight months ``start..end`` touch; safe to run again.
+
+    Partition P can only hold events of flights from months P-1 (late arrivals), P and P+1
+    (schedules published a day ahead), so the build walks the months with a three-month window of
+    flight events, each month computed once. Holding the whole window at once would need several
+    GB for the full 44 months, and the output is the same either way.
+    """
+    from cascade.normalize.flights import processed_path
+
     data_path = settings.data_path
     partitions = month_range(_shift_month(start, -1), _shift_month(end, 1))
-    flights = _read_flights(data_path, month_range(_shift_month(start, -2), _shift_month(end, 2)))
-    all_flight_events = flight_events(flights, settings)
+    flight_months = month_range(_shift_month(start, -2), _shift_month(end, 2))
+    if not any(processed_path(data_path, month).is_file() for month in flight_months):
+        raise FileNotFoundError(f"no processed flights for {flight_months[0]}..{flight_months[-1]}")
+    window: dict[str, pd.DataFrame] = {}
+
+    def events_of(month: str) -> pd.DataFrame | None:
+        if month not in window:
+            path = processed_path(data_path, month)
+            window[month] = (
+                flight_events(pd.read_parquet(path), settings) if path.is_file() else pd.DataFrame()
+            )
+        return window[month] if not window[month].empty else None
+
     results: list[PartitionResult] = []
     for month in partitions:
         lower, upper = month_start(month), next_month_start(month)
-        in_month = (all_flight_events["available_at"] >= lower) & (
-            all_flight_events["available_at"] < upper
+        for stale in [m for m in window if m < _shift_month(month, -1)]:
+            del window[stale]
+        candidates = [
+            events
+            for neighbour in (_shift_month(month, -1), month, _shift_month(month, 1))
+            if (events := events_of(neighbour)) is not None
+        ]
+        flight_part = (
+            pd.concat(candidates, ignore_index=True)
+            if candidates
+            else pd.DataFrame(columns=EVENT_COLUMNS)
         )
-        parts = [all_flight_events.loc[in_month]]
+        in_month = (flight_part["available_at"] >= lower) & (flight_part["available_at"] < upper)
+        parts = [flight_part.loc[in_month]]
         metar = _read_metar(data_path, lower, upper)
         if metar is None:
             log.warning("events.no_metar", month=month)

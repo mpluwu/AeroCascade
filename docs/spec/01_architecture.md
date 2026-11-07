@@ -150,7 +150,7 @@ scope:
   hubs: [SFO, ORD, DEN, EWR, IAH, IAD, LAX]
   data_start: "2023-01"
   data_end: "2026-08"          # extend when BTS publishes new months
-  stats_start: "2022-01"       # BTS only, statistics warm-up: no METAR, events or training rows
+  stats_start: "2022-01"       # BTS only, for statistics: no METAR or training rows (Dec 2022 events warm up Jan 2023)
   sample_month: "2026-07"      # used by `make data-sample` and the walking skeleton
   exclude_airports: []
 

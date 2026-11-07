@@ -134,8 +134,10 @@ data-sample: ## Ingest and normalize the sample month (scope.sample_month)
 	$(UV_RUN) cascade normalize flights
 	$(UV_RUN) cascade normalize metar
 
-data-full: ## Ingest, validate and normalize the full window (T2.1 to T2.3)
-	$(call not_implemented,T2.1 to T2.3)
+# The DVC pipeline is the one place that knows the window (dvc.yaml reads it from the config), so
+# the full data build is its stages up to normalization, validation included.
+data-full: ## Ingest, validate and normalize the whole window from scope.stats_start to scope.data_end
+	$(UV_RUN) dvc repro normalize_flights normalize_metar
 
 data-report: ## Export the full-window data report to reports/assets/data/
 	$(UV_RUN) cascade report data
@@ -197,11 +199,13 @@ demo: ## Run the scripted full demo (T7.11)
 report-assets: ## Export the figures, tables and metrics that exist so far (completed by T6.1)
 	$(UV_RUN) cascade report assets
 
-dvc-repro: ## Rebuild data artifacts with DVC (T2.6)
-	$(call not_implemented,T2.6)
+dvc-repro: ## Rebuild the data pipeline (dvc.yaml) where its inputs changed
+	$(UV_RUN) dvc repro
 
-dvc-push: ## Push DVC-tracked data to the MinIO remote (T2.6)
-	$(call not_implemented,T2.6)
+# DVC reads the S3 credentials from the environment, and .env is where they live; the recipe is
+# silent so no value is echoed, and nothing is written to .dvc/config.
+dvc-push: .env ## Push DVC-tracked data to MinIO (s3://dvc); needs make up-core
+	@set -a && . ./.env && set +a && $(UV_RUN) dvc push
 
 clean-reports: ## Remove generated reports (T6.1)
 	$(call not_implemented,T6.1)
