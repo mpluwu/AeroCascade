@@ -51,6 +51,8 @@ class FeatureContext:
     origin_traffic: AirportTraffic | None = None
     dest_traffic: AirportTraffic | None = None
     overdue_lookback: timedelta = timedelta(minutes=120)
+    weather_lookback: timedelta = timedelta(hours=3)
+    holiday_window_days: int = 2
     tracker: SourceTracker = field(init=False)
 
     def __post_init__(self) -> None:
@@ -60,13 +62,15 @@ class FeatureContext:
 def assemble_feature_vector(ctx: FeatureContext) -> dict[str, FeatureValue]:
     """Return the feature vector in schema order and record what it read in ``ctx.tracker``."""
     values: dict[str, FeatureValue] = {}
-    values.update(calendar_features(ctx.leg, ctx.as_of, ctx.hubs))
+    values.update(calendar_features(ctx.leg, ctx.as_of, ctx.hubs, ctx.holiday_window_days))
     rotation, rotation_sources = rotation_features(ctx.leg, ctx.chain, ctx.as_of, ctx.stats)
     values.update(rotation)
     ctx.tracker.read(rotation_sources)
     ctx.tracker.read(leg.scheduled_at for leg in ctx.chain)
     for prefix, station in (("o", ctx.origin_weather), ("d", ctx.dest_weather)):
-        weather, stamp = weather_features(prefix, station, ctx.as_of, ctx.metar_max_age)
+        weather, stamp = weather_features(
+            prefix, station, ctx.as_of, ctx.metar_max_age, ctx.weather_lookback
+        )
         values.update(weather)
         ctx.tracker.read([stamp])
     congestion, congestion_sources = congestion_features(

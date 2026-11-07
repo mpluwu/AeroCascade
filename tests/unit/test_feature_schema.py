@@ -50,11 +50,9 @@ def test_forbidden_columns_include_leakage_labels_and_metadata() -> None:
         assert is_forbidden(column), column
 
 
-def test_stubs_are_real_features() -> None:
-    assert set(FEATURE_NAMES) >= STUB_FEATURES
-    assert "prop_delay_est_min" not in STUB_FEATURES
-    assert "o_vis_min_3h" in STUB_FEATURES
-    assert "o_metar_age_min" not in STUB_FEATURES
+def test_every_fs_v1_feature_is_computed_now() -> None:
+    # Statistics (T3.1), congestion (T3.2), 3-hour weather and holidays (T3.3) filled the last gaps.
+    assert frozenset() == STUB_FEATURES
 
 
 def test_hash_is_stable_and_covers_category_lists() -> None:

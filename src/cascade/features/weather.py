@@ -5,8 +5,8 @@ Observations arrive in ``available_at`` order, so a station's history is an appe
 ``features.metar_max_age_min`` describes weather that may be gone, so every feature except its age
 is then NaN: an old "clear" must not pass for current conditions.
 
-v0 (T1.5) computes the latest-report features and the age; the 3-hour window features stay NaN until
-T3.3 (``cascade.features.schema.STUB_FEATURES``).
+The 3-hour features (T3.3) look at every report of the last ``features.weather_lookback_hours``; the
+newest one in that window is the latest report, so the window's stamps never exceed its stamp.
 """
 
 from __future__ import annotations
@@ -86,6 +86,12 @@ class StationWeather:
         index = bisect_right(self.reports, as_of, key=lambda r: r.available_at)
         return self.reports[index - 1] if index else None
 
+    def between(self, start: datetime, end: datetime) -> list[MetarObs]:
+        """Return the reports with ``start < available_at <= end``."""
+        low = bisect_right(self.reports, start, key=lambda r: r.available_at)
+        high = bisect_right(self.reports, end, key=lambda r: r.available_at)
+        return self.reports[low:high]
+
     def evict_before(self, cutoff: datetime) -> None:
         """Forget reports older than ``cutoff`` but always keep the newest one."""
         index = bisect_right(self.reports, cutoff, key=lambda r: r.available_at)
@@ -95,13 +101,27 @@ class StationWeather:
             del self.reports[:index]
 
 
+def _worst(values: list[float], pick: str) -> float:
+    """Return the min or max of the values that are not NaN; NaN when none is."""
+    known = [value for value in values if not math.isnan(value)]
+    if not known:
+        return NAN
+    return min(known) if pick == "min" else max(known)
+
+
 def weather_features(
     prefix: str,
     station: StationWeather | None,
     as_of: datetime,
     max_age: timedelta,
+    lookback: timedelta = timedelta(hours=3),
 ) -> tuple[dict[str, float], datetime | None]:
-    """Return one airport's 16 weather features and the stamp of the report read, if any."""
+    """Return one airport's 16 weather features and the latest stamp read, if any.
+
+    The 3-hour features summarise reports with ``available_at`` in ``(T - lookback, T]``: the lowest
+    visibility and ceiling and the worst flight category, so a fog patch that lifted twenty minutes
+    ago is still visible to the model. They follow the latest report's age rule like the rest.
+    """
     names = (
         "vis_sm",
         "ceiling_ft",
@@ -142,6 +162,15 @@ def weather_features(
             f"{prefix}_wx_rain": float(obs.wx_rain),
             f"{prefix}_temp_c": obs.temp_c,
             f"{prefix}_dewpt_spread_c": obs.temp_c - obs.dewpoint_c,
+        }
+    )
+    assert station is not None
+    recent = station.between(as_of - lookback, as_of)
+    features.update(
+        {
+            f"{prefix}_vis_min_3h": _worst([r.vis_sm for r in recent], "min"),
+            f"{prefix}_ceiling_min_3h": _worst([r.ceiling_ft for r in recent], "min"),
+            f"{prefix}_fltcat_max_3h": _worst([r.fltcat for r in recent], "max"),
         }
     )
     return features, obs.available_at

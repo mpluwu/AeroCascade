@@ -73,6 +73,7 @@ class EngineConfig:
     metar_max_age: timedelta
     weather_lookback: timedelta
     overdue_lookback: timedelta
+    holiday_window_days: int
     hubs: frozenset[str]
     metar_retrigger: bool
     min_turn_default_min: float
@@ -89,6 +90,7 @@ class EngineConfig:
             metar_max_age=timedelta(minutes=settings.features.metar_max_age_min),
             weather_lookback=timedelta(hours=settings.features.weather_lookback_hours),
             overdue_lookback=timedelta(minutes=settings.features.overdue_lookback_min),
+            holiday_window_days=settings.features.holiday_window_days,
             hubs=frozenset(settings.scope.hubs),
             metar_retrigger=settings.prediction.metar_retrigger == "fltcat_change",
             min_turn_default_min=float(settings.rotation.min_turn_default_min),
@@ -433,6 +435,8 @@ class FeatureEngine:
             origin_traffic=self._traffic.get(leg.origin),
             dest_traffic=self._traffic.get(leg.dest),
             overdue_lookback=self.config.overdue_lookback,
+            weather_lookback=self.config.weather_lookback,
+            holiday_window_days=self.config.holiday_window_days,
         )
         features = assemble_feature_vector(ctx)
         ctx.tracker.read(chain_sources)
