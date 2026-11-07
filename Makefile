@@ -30,7 +30,7 @@ not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see th
 .PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features features-full dataset stats train tune evaluate ablations \
-	promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
+	initial-gate model-card promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
 	report-assets dvc-repro dvc-push clean-reports
 
 help: ## List the targets
@@ -168,6 +168,12 @@ evaluate: ## Fit and evaluate baselines B0-B3 into reports/eval/baselines (needs
 
 ablations: ## Run the ablation study (T7.4)
 	$(call not_implemented,T7.4)
+
+initial-gate: ## Gate the challenger against the baselines on test; champion if it passes (needs up-core)
+	$(UV_RUN) cascade registry initial-gate
+
+model-card: ## Regenerate docs/model_card.md from the champion in MLflow (needs up-core)
+	$(UV_RUN) cascade train model-card --alias champion
 
 promote: ## Promote a model: make promote VERSION=n (T5.5)
 	$(call not_implemented,T5.5)

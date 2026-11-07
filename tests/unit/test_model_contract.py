@@ -79,7 +79,7 @@ def synthetic_rows(flights: int = 1500, seed: int = 7) -> tuple[pd.DataFrame, pd
     return typed_frame(pd.DataFrame(snapshots)), pd.DataFrame(labels)
 
 
-def project(tmp_path: Path) -> Settings:
+def project(tmp_path: Path, tracking_uri: str) -> Settings:
     config = tmp_path / "configs" / "default.yaml"
     config.parent.mkdir()
     config.write_text(
@@ -88,7 +88,7 @@ def project(tmp_path: Path) -> Settings:
     settings = load_settings(
         config_file=config,
         training={"lgbm": SMALL_LGBM},
-        mlflow={"tracking_uri": f"sqlite:///{tmp_path / 'mlflow.db'}"},
+        mlflow={"tracking_uri": tracking_uri},
     )
     snapshots, flights = synthetic_rows()
     path = snapshots_path(settings.data_path, "2026-07")
@@ -178,8 +178,10 @@ def test_schema_document_records_version_names_and_hash(bundle_dir: Path) -> Non
     assert document["schema_hash"] == schema_hash(document["categories"])
 
 
-def test_train_skeleton_registers_the_champion_with_its_tags(tmp_path: Path) -> None:
-    settings = project(tmp_path)
+def test_train_skeleton_registers_the_champion_with_its_tags(
+    tmp_path: Path, local_mlflow: str
+) -> None:
+    settings = project(tmp_path, local_mlflow)
     result = train_skeleton(settings, "2026-07")
     assert result.model_version == "1"
     assert result.rows_train > 0 and result.rows_valid > 0
@@ -202,12 +204,12 @@ def test_git_state_outside_a_checkout_is_unknown(tmp_path: Path) -> None:
     assert git_state(tmp_path) == ("unknown", "unknown")
 
 
-def test_service_scores_with_the_registered_champion(tmp_path: Path) -> None:
+def test_service_scores_with_the_registered_champion(tmp_path: Path, local_mlflow: str) -> None:
     from cascade.serving.model_manager import ModelManager
     from cascade.serving.schemas import ScoreRequest
     from cascade.serving.service import score_batch
 
-    settings = project(tmp_path)
+    settings = project(tmp_path, local_mlflow)
     train_skeleton(settings, "2026-07")
     models = ModelManager.from_settings(settings)
     assert models.refresh() is True

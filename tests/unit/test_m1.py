@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import mlflow
@@ -45,7 +44,7 @@ VALID_START = datetime(2026, 2, 2, tzinfo=UTC)
 TEST_START = datetime(2026, 3, 2, tzinfo=UTC)
 
 
-def small_settings(tmp_path: Path | None = None, **training: Any) -> Settings:
+def small_settings(tracking_uri: str | None = None, **training: Any) -> Settings:
     overrides: dict[str, Any] = {
         "training": {
             "lgbm": SMALL_LGBM,
@@ -54,8 +53,8 @@ def small_settings(tmp_path: Path | None = None, **training: Any) -> Settings:
             **training,
         }
     }
-    if tmp_path is not None:
-        overrides["mlflow"] = {"tracking_uri": f"sqlite:///{tmp_path / 'mlflow.db'}"}
+    if tracking_uri is not None:
+        overrides["mlflow"] = {"tracking_uri": tracking_uri}
     return load_settings(**overrides)
 
 
@@ -191,8 +190,10 @@ def test_a_request_with_another_schema_hash_is_refused(trained: Any) -> None:
         check_input(rows, parts.schema, "fs_v1", "0" * 64)
 
 
-def test_train_model_end_to_end(tmp_path: Path, frames: dict[str, pd.DataFrame]) -> None:
-    settings = small_settings(tmp_path, tuning={"enabled": True, "n_trials": 2, "timeout_min": 30})
+def test_train_model_end_to_end(local_mlflow: str, frames: dict[str, pd.DataFrame]) -> None:
+    settings = small_settings(
+        local_mlflow, tuning={"enabled": True, "n_trials": 2, "timeout_min": 30}
+    )
     for split, frame in frames.items():
         path = dataset_path(settings.data_path, split)
         path.parent.mkdir(parents=True, exist_ok=True)

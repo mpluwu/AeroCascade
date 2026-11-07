@@ -357,6 +357,17 @@ def train_model_command(
     )
 
 
+@train_app.command("model-card")
+def train_model_card(
+    alias: str = typer.Option("champion", "--alias", help="Registry alias to describe."),
+) -> None:
+    """Regenerate docs/model_card.md from the registry (version, run, evaluation report)."""
+    from cascade.common.config import get_settings
+    from cascade.training.model_card import write_model_card
+
+    typer.echo(f"model card -> {write_model_card(get_settings(), alias)}")
+
+
 @train_app.command("skeleton")
 def train_skeleton_command(
     month: str | None = typer.Option(None, "--month", help="YYYY-MM. Default: the sample month."),
@@ -405,6 +416,32 @@ def evaluate_baselines_command(
     directory = evaluate_baselines(get_settings(), run_id, mlflow_logging)
     typer.echo((directory / "summary.md").read_text(encoding="utf-8"))
     typer.echo(f"report -> {directory}")
+
+
+@registry_app.command("initial-gate")
+def registry_initial_gate(
+    version: str | None = typer.Option(
+        None, "--version", help="Registered version. Default: the challenger alias."
+    ),
+) -> None:
+    """Gate the first real model against the baselines on test (05 section 6); exit 1 on failure.
+
+    On a pass the version becomes champion and the old champion previous. On a failure no alias
+    moves: stop and report with the evaluation summary.
+    """
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.registry import apply_initial_gate, gate_report, write_gate_report
+
+    configure_logging("registry")
+    settings = get_settings()
+    decision = apply_initial_gate(settings, version)
+    path = write_gate_report(settings, decision)
+    typer.echo(gate_report(decision))
+    typer.echo(f"decision recorded in MLflow (version and run tag gate_decision) and {path}")
+    if not decision.passed:
+        typer.echo("Gate failed: no alias moved. Report it (project conventions).", err=True)
+        raise typer.Exit(code=1)
 
 
 def _instant(text: str) -> datetime:

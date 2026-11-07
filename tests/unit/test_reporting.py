@@ -85,3 +85,31 @@ def test_latency_follows_the_pacing_formula_and_removes_the_clock_offset() -> No
     assert stats["p50_s"] == pytest.approx(1.25)
     assert stats["share_within_5s"] == 1.0
     assert set(stats["by_trigger_p95_s"]) == {"time", "event"}
+
+
+def test_evaluation_assets_come_from_the_latest_model_that_passed_a_gate(tmp_path: Path) -> None:
+    import json
+    import os
+
+    from cascade.common.config import load_settings
+    from cascade.reporting.assets import evaluation_assets
+
+    settings = load_settings()
+    root = settings.reports_path / "eval"
+    for index, (run, passed) in enumerate((("old", True), ("new", True), ("failed", False))):
+        report = root / run
+        report.mkdir(parents=True)
+        (report / "summary.md").write_text(f"# {run}\n")
+        (report / "pr_curves.png").write_bytes(b"png")
+        (report / "gate.json").write_text(json.dumps({"passed": passed}))
+        os.utime(report / "gate.json", (1_000 + index, 1_000 + index))
+    entries = evaluation_assets(settings, tmp_path / "assets")
+    names = {entry.path.name for entry in entries}
+    assert names == {"summary.md", "pr_curves.png", "gate.json"}
+    assert (tmp_path / "assets" / "eval" / "summary.md").read_text() == "# new\n"
+    assert (
+        evaluation_assets(
+            load_settings(project={"reports_dir": str(tmp_path / "x")}), tmp_path / "other"
+        )
+        == []
+    )

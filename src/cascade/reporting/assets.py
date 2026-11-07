@@ -273,6 +273,53 @@ def data_overview(settings: Settings, month: str, assets: Path) -> list[Asset]:
     return entries
 
 
+EVALUATION_FILES = {
+    "summary.md": "tables: M1 and baselines B0-B3 on valid and test, by horizon and by slice",
+    "metrics.json": "every evaluation metric of every model, named {split}_{metric}_h{h}",
+    "horizons.csv": "probability and ranking metrics per model, split and horizon",
+    "controller.csv": "alert-list recall per horizon and delay minutes caught at h >= 120",
+    "notice_time.csv": "earliest horizon at which a delayed flight entered the daily alert list",
+    "slices.csv": "metrics per slice (hub, origin flight category, leg, time band, month, anomaly)",
+    "errors.csv": "the 20 most confident misses each way per model, with their features",
+    "importance.csv": "M1 gain importance, split count and mean |contribution| per feature",
+    "gate.json": "the initial gate decision that made this model champion",
+    "pr_curves.png": "precision-recall curves at the primary horizon, test",
+    "reliability.png": "reliability diagram at the primary horizon, test",
+    "pr_auc_by_horizon.png": "PR-AUC per horizon, test",
+    "slices.png": "PR-AUC per slice, test, primary horizon",
+    "importance_gain.png": "M1 share of total gain, top features",
+    "importance_contribution.png": "M1 mean |contribution| in log-odds, top features",
+    "calibration_m1.png": "M1 reliability before and after calibration, test",
+}
+
+
+def evaluation_assets(settings: Settings, assets: Path) -> list[Asset]:
+    """Copy the evaluation of the latest model that passed a gate into ``assets/eval``.
+
+    The report is the one ``cascade train model`` wrote; ``gate.json`` beside it marks a model that
+    passed. Nothing is recomputed here, so the assets match what MLflow holds for that run.
+    """
+    import shutil
+
+    passed = [
+        path.parent
+        for path in (settings.reports_path / "eval").glob("*/gate.json")
+        if json.loads(path.read_text(encoding="utf-8")).get("passed")
+    ]
+    if not passed:
+        return []
+    report = max(passed, key=lambda directory: (directory / "gate.json").stat().st_mtime)
+    out = assets / "eval"
+    out.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for name, shows in EVALUATION_FILES.items():
+        source = report / name
+        if source.is_file():
+            shutil.copyfile(source, out / name)
+            entries.append(Asset(out / name, f"{shows} (run {report.name[:8]})"))
+    return entries
+
+
 def build_assets(settings: Settings) -> list[Asset]:
     """Write every asset available so far and the manifest that lists them."""
     assets = settings.reports_path / "assets"
@@ -297,6 +344,7 @@ def build_assets(settings: Settings) -> list[Asset]:
         entries.append(
             Asset(path, "every validation rule per partition: level, verdict, unexpected rows")
         )
+    entries += evaluation_assets(settings, assets)
     latency = assets / "skeleton_latency.json"
     if latency.is_file():
         entries.append(

@@ -6,6 +6,7 @@ logistic curve, so a scorer that reads that feature has something real to find.
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -61,3 +62,19 @@ def frame_of(flights: int, days: int, seed: int, start: datetime = START) -> pd.
 def make_split() -> Callable[..., pd.DataFrame]:
     """Return ``frame_of``; test modules cannot import each other in importlib mode."""
     return frame_of
+
+
+@pytest.fixture
+def local_mlflow(tmp_path: Path) -> str:
+    """Return a sqlite tracking URI whose experiments keep their artifacts in ``tmp_path``.
+
+    Without an explicit artifact location MLflow writes artifacts under ``./mlruns`` of the
+    current directory, which is the repository during a test run.
+    """
+    from mlflow.tracking import MlflowClient
+
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    client = MlflowClient(tracking_uri=uri)
+    for name in ("cascade-del15", "cascade-baselines"):
+        client.create_experiment(name, artifact_location=(tmp_path / "artifacts" / name).as_uri())
+    return uri
