@@ -234,6 +234,30 @@ def features_backfill(
         typer.echo(f"{result.month}: {result.rows} snapshots, content hash {result.content_hash}")
 
 
+@train_app.command("skeleton")
+def train_skeleton_command(
+    month: str | None = typer.Option(None, "--month", help="YYYY-MM. Default: the sample month."),
+    register: bool = typer.Option(
+        True, "--register/--no-register", help="Register the model and move the champion alias."
+    ),
+) -> None:
+    """Train model v0 on one month, log it to MLflow and register it as the skeleton champion."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.train import train_skeleton
+
+    configure_logging("train-skeleton")
+    settings = get_settings()
+    result = train_skeleton(settings, month, register=register)
+    primary = settings.prediction.primary_horizon_min
+    typer.echo(
+        f"run {result.run_id}: {result.rows_train} train rows, {result.rows_valid} valid rows, "
+        f"valid PR-AUC h{primary} {result.metrics[f'valid_pr_auc_h{primary}']:.3f} "
+        f"(B0 {result.metrics[f'b0_valid_pr_auc_h{primary}']:.3f}), model version "
+        f"{result.model_version or 'not registered'}"
+    )
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.

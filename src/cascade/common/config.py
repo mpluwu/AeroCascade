@@ -29,6 +29,8 @@ this module has no effect on child processes or other libraries.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 from collections.abc import Iterator, Mapping
@@ -262,6 +264,7 @@ class TrainingSettings(_Section):
     delay_clip_min: int
     tuning: TuningSettings
     retrain_window_months: int
+    skeleton_train_days: int = Field(gt=0, lt=31)
 
     @field_validator("horizon_sampling")
     @classmethod
@@ -665,6 +668,11 @@ class Settings(BaseSettings):
     def http_cache_path(self) -> Path:
         """Absolute HTTP cache directory, the value to pass to ``HttpClient``."""
         return (self._root / self.http.cache_dir).resolve()
+
+    def config_hash(self) -> str:
+        """Return the sha256 of ``hashable_dump``, recorded in MLflow runs and ``sim_runs``."""
+        text = json.dumps(self.hashable_dump(), sort_keys=True)
+        return hashlib.sha256(text.encode()).hexdigest()
 
     def hashable_dump(self) -> dict[str, Any]:
         """Return the settings that define an experiment, for the config hash in ``sim_runs``.

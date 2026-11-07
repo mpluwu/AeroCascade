@@ -142,8 +142,8 @@ features: ## Backfill feature snapshots for the sample month
 stats: ## Compute the monthly stats (T3.1)
 	$(call not_implemented,T3.1)
 
-train: ## Train a model (T1.6)
-	$(call not_implemented,T1.6)
+train: ## Train model v0 on the sample month and register it as the skeleton champion (needs up-core)
+	$(UV_RUN) cascade train skeleton
 
 tune: ## Tune hyperparameters with Optuna (T3.8)
 	$(call not_implemented,T3.8)
