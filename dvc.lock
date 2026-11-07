@@ -253,3 +253,75 @@ stages:
       md5: c10cd35c766ecbf1bd59c230da6a1ef1.dir
       size: 2383270
       nfiles: 176
+  backfill_features:
+    cmd: cascade features backfill --start 2023-01 --end 2026-08
+    deps:
+    - path: data/events
+      hash: md5
+      md5: ba8ecf6dd2068a6a71d8f4fa269e19cb.dir
+      size: 1122865610
+      nfiles: 46
+    - path: data/features/stats
+      hash: md5
+      md5: c10cd35c766ecbf1bd59c230da6a1ef1.dir
+      size: 2383270
+      nfiles: 176
+    - path: src/cascade/features
+      hash: md5
+      md5: bf4e71ddc8eb27a436b2a1623b434945.dir
+      size: 229381
+      nfiles: 26
+    - path: src/cascade/rotation
+      hash: md5
+      md5: f14cc8320b71f4f8485d83a8143e019b.dir
+      size: 14481
+      nfiles: 4
+    params:
+      configs/default.yaml:
+        features.ceiling_cap_ft: 12000
+        features.holiday_window_days: 2
+        features.metar_max_age_min: 120
+        features.overdue_lookback_min: 120
+        features.schema_version: fs_v1
+        features.stats_lookback_months: 12
+        features.stats_min_count: 30
+        features.stats_prior_weight: 50
+        features.visibility_cap_sm: 10
+        features.weather_lookback_hours: 3
+        prediction:
+          delay_threshold_min: 15
+          horizons_min:
+          - 240
+          - 180
+          - 120
+          - 60
+          - 30
+          primary_horizon_min: 120
+          scoring_window_min: 240
+          cascade_lookahead_hours: 6
+          metar_retrigger: fltcat_change
+        replay.warmup_hours: 48
+        rotation:
+          max_turn_hours: 12
+          chain_lookback_hours: 24
+          min_turn_default_min: 35
+          min_turn_bounds_min:
+          - 25
+          - 60
+          min_turn_quantile: 0.1
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+        scope.hubs:
+        - SFO
+        - ORD
+        - DEN
+        - EWR
+        - IAH
+        - IAD
+        - LAX
+    outs:
+    - path: data/features/snapshots
+      hash: md5
+      md5: 6706867d0713a81bb85a6c1105154eee.dir
+      size: 794352195
+      nfiles: 44

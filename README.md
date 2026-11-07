@@ -83,7 +83,7 @@ prediction takes to appear after its trigger (`reports/assets/skeleton_latency.j
 ```bash
 make data-sample   # BTS + METAR for scope.sample_month: download, reference, normalize (~15 min first time)
 make events        # time-ordered event log
-make features      # batch backfill of feature snapshots
+make features      # batch backfill of feature snapshots (sample month)
 make train         # model v0, registered as cascade-del15@champion (needs make up-core)
 make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
@@ -100,6 +100,18 @@ The replay producer runs on the host and reads `data/events/`. Predictions land 
 | Processor metrics | `http://localhost:8001/metrics` | Prometheus format |
 | Scorer metrics | `http://localhost:8002/metrics` | Prometheus format |
 | OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
+
+### Full window (Phase 2 and later)
+
+The full window (`scope.data_start` to `scope.data_end`) is a DVC pipeline (`dvc.yaml`); each step
+reruns only when its inputs or parameters changed.
+
+```bash
+make data-full       # BTS + METAR for the whole window: download (~3 GB raw), validate, normalize
+make stats           # monthly statistics from data known before each month
+make features-full   # feature snapshots, months in parallel (features.backfill_workers; ~11 min with 4)
+make dvc-push        # store the outputs in MinIO (needs make up-core)
+```
 
 ## Configuration
 

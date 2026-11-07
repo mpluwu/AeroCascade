@@ -276,16 +276,42 @@ def features_stats(
 def features_backfill(
     start: str | None = _START_OPTION,
     end: str | None = _END_OPTION,
+    workers: int | None = typer.Option(
+        None, "--workers", help="Months in parallel. Default: features.backfill_workers."
+    ),
 ) -> None:
     """Run the feature engine over the event log and write snapshots by departure month."""
+    import json
+    import time
+
     from cascade.common.config import get_settings
+    from cascade.common.fileio import atomic_write
     from cascade.common.logs import configure_logging
     from cascade.features.backfill import backfill
 
     configure_logging("features-backfill")
+    settings = get_settings()
     months = _months(start, end)
-    for result in backfill(get_settings(), months[0], months[-1]):
-        typer.echo(f"{result.month}: {result.rows} snapshots, content hash {result.content_hash}")
+    began = time.perf_counter()
+    results = backfill(settings, months[0], months[-1], workers)
+    for result in results:
+        typer.echo(
+            f"{result.month}: {result.rows} snapshots in {result.seconds} s, "
+            f"content hash {result.content_hash}"
+        )
+    report = {
+        "months": [
+            {"month": r.month, "rows": r.rows, "content_hash": r.content_hash, "seconds": r.seconds}
+            for r in results
+        ],
+        "rows": sum(r.rows for r in results),
+        "wall_seconds": round(time.perf_counter() - began, 1),
+        "workers": workers or settings.features.backfill_workers,
+    }
+    path = settings.reports_path / "data" / f"backfill_{months[0]}_{months[-1]}.json"
+    with atomic_write(path) as temp:
+        temp.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    typer.echo(f"{report['rows']} snapshots in {report['wall_seconds']} s -> {path}")
 
 
 @train_app.command("skeleton")

@@ -29,7 +29,7 @@ not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see th
 
 .PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
-	data-sample data-full data-report events features stats train tune evaluate ablations \
+	data-sample data-full data-report events features features-full stats train tune evaluate ablations \
 	promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
 	report-assets dvc-repro dvc-push clean-reports
 
@@ -147,6 +147,9 @@ events: ## Build the event log for the sample month and its neighbouring partiti
 
 features: ## Backfill feature snapshots for the sample month
 	$(UV_RUN) cascade features backfill
+
+features-full: ## Backfill feature snapshots for the whole window, months in parallel (dvc stage)
+	$(UV_RUN) dvc repro backfill_features
 
 stats: ## Compute the monthly statistics for the whole window (dvc stage stats)
 	$(UV_RUN) dvc repro stats

@@ -79,6 +79,7 @@ features:
   ceiling_cap_ft: 12000
   visibility_cap_sm: 10
   holiday_window_days: 2
+  backfill_workers: 4           # months backfilled in parallel; about 2.2 GB each (T3.5)
 
 training:
   horizon_sampling: {"120": 1.0, default: 0.35}

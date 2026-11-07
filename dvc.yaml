@@ -1,5 +1,6 @@
-# Data pipeline through the event log (T2.6) and the monthly statistics (T3.1). `make dvc-repro` runs it, `make dvc-push` stores the
-# outputs in MinIO (s3://dvc). Feature and model stages join with T3.5 and later.
+# Data pipeline through the event log (T2.6), the monthly statistics (T3.1) and the feature
+# backfill (T3.5). `make dvc-repro` runs it, `make dvc-push` stores the
+# outputs in MinIO (s3://dvc). Model stages join later.
 #
 # What is tracked and why:
 # * raw downloads are not: they are re-creatable from the manifests, and BTS zips alone are 1.8 GB.
@@ -122,3 +123,32 @@ stages:
           - scope.data_end
     outs:
       - data/features/stats
+
+  backfill_features:
+    cmd: cascade features backfill --start ${scope.data_start} --end ${scope.data_end}
+    deps:
+      - data/events
+      - data/features/stats
+      - src/cascade/features
+      - src/cascade/rotation
+    params:
+      - configs/default.yaml:
+          - prediction
+          - rotation
+          # every features key except backfill_workers, which changes speed, not output
+          - features.schema_version
+          - features.weather_lookback_hours
+          - features.metar_max_age_min
+          - features.overdue_lookback_min
+          - features.stats_lookback_months
+          - features.stats_min_count
+          - features.stats_prior_weight
+          - features.ceiling_cap_ft
+          - features.visibility_cap_sm
+          - features.holiday_window_days
+          - replay.warmup_hours
+          - scope.hubs
+          - scope.data_start
+          - scope.data_end
+    outs:
+      - data/features/snapshots

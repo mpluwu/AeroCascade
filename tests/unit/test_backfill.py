@@ -128,3 +128,80 @@ def test_backfill_without_events_says_what_to_run(tmp_path: Path) -> None:
     )
     with pytest.raises(FileNotFoundError, match="cascade events build"):
         backfill(load_settings(config_file=config), "2026-07", "2026-07")
+
+
+def two_month_project(tmp_path: Path) -> Settings:
+    """June and July flights on one tail, with the rotation crossing midnight at the month end."""
+    config = tmp_path / "configs" / "default.yaml"
+    config.parent.mkdir()
+    config.write_text(
+        (REPO_ROOT / "configs" / "default.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    settings = load_settings(config_file=config)
+    june = [
+        bts_row(FlightDate="2026-06-30", CRSDepTime="1300", Flight_Number_Reporting_Airline="10"),
+        bts_row(
+            FlightDate="2026-06-30",
+            Origin="ORD",
+            Dest="SFO",
+            CRSDepTime="2000",
+            Flight_Number_Reporting_Airline="11",
+        ),
+    ]
+    july = [
+        # Leaves SFO at 01:30 PDT on July 1 after the June 30 evening arrival: same aircraft.
+        bts_row(FlightDate="2026-07-01", CRSDepTime="0130", Flight_Number_Reporting_Airline="12"),
+        bts_row(
+            FlightDate="2026-07-01",
+            CRSDepTime="0900",
+            Tail_Number="N2",
+            Flight_Number_Reporting_Airline="13",
+        ),
+    ]
+    for month, rows in (("2026-06", june), ("2026-07", july)):
+        flights, _ = normalize_flights(pd.DataFrame(rows), AIRPORTS, settings)
+        path = processed_path(settings.data_path, month)
+        path.parent.mkdir(parents=True)
+        flights.to_parquet(path)
+    times = pd.date_range("2026-06-27", "2026-07-03", freq="30min").strftime("%Y-%m-%d %H:%M")
+    frames = [
+        normalize_metar(
+            pd.DataFrame({"valid": times, "vsby": "10.00", "skyc1": "CLR", "metar": f"K{code}"}),
+            station_iata=code,
+            station_icao=f"K{code}",
+            iem_sid=code,
+            settings=settings,
+        )
+        for code in ("SFO", "ORD")
+    ]
+    metar_path(settings.data_path, 2026).parent.mkdir(parents=True)
+    pd.concat(frames, ignore_index=True).to_parquet(metar_path(settings.data_path, 2026))
+    build_event_log(settings, "2026-06", "2026-07")
+    return settings
+
+
+def test_month_by_month_equals_one_continuous_run(tmp_path: Path) -> None:
+    from cascade.features.backfill import run_backfill
+
+    settings = two_month_project(tmp_path)
+    continuous = run_backfill(settings, "2026-06", "2026-07")
+    backfill(settings, "2026-06", "2026-07", workers=1)
+    months = continuous["sched_dep_utc"].dt.strftime("%Y-%m")
+    for month in ("2026-06", "2026-07"):
+        expected = continuous.loc[months == month].reset_index(drop=True)
+        written = pd.read_parquet(snapshots_path(settings.data_path, month))
+        assert len(written) > 0
+        pd.testing.assert_frame_equal(written, expected)
+    # The July 1 leg sees its June 30 inbound, across the month boundary.
+    crossing = pd.read_parquet(snapshots_path(settings.data_path, "2026-07"))
+    first_leg = crossing[crossing["flight_id"].str.contains("_12_")]
+    assert (first_leg["is_first_leg"] == 0.0).all()
+
+
+def test_parallel_workers_give_the_same_files(tmp_path: Path) -> None:
+    settings = two_month_project(tmp_path)
+    serial = backfill(settings, "2026-06", "2026-07", workers=1)
+    parallel = backfill(settings, "2026-06", "2026-07", workers=2)
+    assert [(r.month, r.rows, r.content_hash) for r in serial] == [
+        (r.month, r.rows, r.content_hash) for r in parallel
+    ]

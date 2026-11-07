@@ -30,6 +30,7 @@ def test_stages_follow_the_spec_order() -> None:
         "normalize_metar",
         "build_events",
         "stats",
+        "backfill_features",
     ]
 
 

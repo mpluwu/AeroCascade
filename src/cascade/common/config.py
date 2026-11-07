@@ -234,6 +234,7 @@ class FeaturesSettings(_Section):
     ceiling_cap_ft: int
     visibility_cap_sm: float
     holiday_window_days: int
+    backfill_workers: int = Field(gt=0)
 
 
 class LgbmSettings(_Section):
@@ -721,6 +722,7 @@ class Settings(BaseSettings):
             mode="json",
             exclude={
                 "project": {"name", "data_dir", "reports_dir", "log_level", "log_max_depth"},
+                "features": {"backfill_workers"},
                 "kafka": {"bootstrap_servers", "replication_factor", "admin_timeout_s"},
                 "scorer": {"bento_url", "retry_backoff_s", "request_timeout_s"},
                 "dashboard": {"refresh_seconds"},

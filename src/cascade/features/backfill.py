@@ -15,6 +15,7 @@ a million snapshots of 78 columns, and one Python dict per row would need gigaby
 from __future__ import annotations
 
 import hashlib
+import time
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -40,12 +41,13 @@ _TEXT_COLUMNS = ("flight_id", "trigger", "sim_run_id", "tail_number", "feature_s
 
 @dataclass(frozen=True)
 class BackfillResult:
-    """One month of snapshots on disk."""
+    """One month of snapshots on disk, and how long it took."""
 
     month: str
     rows: int
     content_hash: str
     path: Path
+    seconds: float = 0.0
 
 
 class SnapshotTable:
@@ -127,19 +129,48 @@ def run_backfill(settings: Settings, start: str, end: str) -> pd.DataFrame:
     return frame
 
 
-def backfill(settings: Settings, start: str, end: str) -> list[BackfillResult]:
-    """Write snapshot files for flight months ``start..end``; safe to run again."""
-    frame = run_backfill(settings, start, end)
-    months = frame["sched_dep_utc"].dt.strftime("%Y-%m")
-    results: list[BackfillResult] = []
-    for month in month_range(start, end):
-        part = frame.loc[months == month].reset_index(drop=True)
-        path = snapshots_path(settings.data_path, month)
-        with atomic_write(path) as temp:
-            part.to_parquet(temp, compression="zstd", index=False)
-        result = BackfillResult(month, len(part), snapshot_hash(part), path)
-        log.info(
-            "features.snapshots_ready", month=month, rows=result.rows, hash=result.content_hash
-        )
-        results.append(result)
-    return results
+def backfill_month(settings: Settings, month: str) -> BackfillResult:
+    """Backfill one flight month from its own warm-up; months are independent of each other.
+
+    The warm-up (``replay.warmup_hours``) covers the schedule lead plus the chain look-back, and
+    every other window is shorter, so a month started 48 hours early sees exactly what a run started
+    years earlier would (``test_backfill.py`` checks this against one continuous run).
+    """
+    began = time.perf_counter()
+    frame = run_backfill(settings, month, month)
+    path = snapshots_path(settings.data_path, month)
+    with atomic_write(path) as temp:
+        frame.to_parquet(temp, compression="zstd", index=False)
+    result = BackfillResult(
+        month, len(frame), snapshot_hash(frame), path, round(time.perf_counter() - began, 1)
+    )
+    log.info("features.snapshots_ready", month=month, rows=result.rows, seconds=result.seconds)
+    return result
+
+
+def backfill(
+    settings: Settings, start: str, end: str, workers: int | None = None
+) -> list[BackfillResult]:
+    """Write snapshot files for flight months ``start..end``, in parallel; safe to run again.
+
+    Workers are spawned, not forked: pyarrow keeps threads and allocators that a fork copies in an
+    unknown state. A spawned worker starts with no logging set up, so the pool's initializer
+    configures it there; the calling process keeps its own configuration. Results come back in
+    month order whatever order the workers finish in.
+    """
+    months = month_range(start, end)
+    count = min(workers or settings.features.backfill_workers, len(months))
+    if count == 1:
+        return [backfill_month(settings, month) for month in months]
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+
+    from cascade.common.logs import configure_logging
+
+    with ProcessPoolExecutor(
+        max_workers=count,
+        mp_context=get_context("spawn"),
+        initializer=configure_logging,
+        initargs=("features-backfill",),
+    ) as pool:
+        return list(pool.map(backfill_month, [settings] * len(months), months))
