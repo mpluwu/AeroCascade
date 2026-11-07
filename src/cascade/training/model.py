@@ -479,10 +479,20 @@ def model_card_text(settings: Settings, metrics: Mapping[str, float]) -> str:
 
 
 def _signature_frame(frame: pd.DataFrame) -> pd.DataFrame:
-    """Feature rows with codes as plain strings, the way requests arrive."""
+    """Feature rows the way requests arrive: numbers as float64, codes as plain strings.
+
+    The signature is inferred from these rows and MLflow enforces it on every prediction. The
+    training splits are float32 (``training.float_dtype``), but JSON numbers decode to float64,
+    and MLflow refuses to narrow float64 to float32; a float32 signature made the served model
+    reject every request (found when version 3 was first served). The bundle narrows the numbers
+    itself, in ``model_frame``.
+    """
     out = frame[list(FEATURE_NAMES)].copy()
-    for name in CATEGORICAL_FEATURES:
-        out[name] = out[name].astype(object).where(out[name].notna(), None)
+    for name in FEATURE_NAMES:
+        if name in CATEGORICAL_FEATURES:
+            out[name] = out[name].astype(object).where(out[name].notna(), None)
+        else:
+            out[name] = out[name].astype("float64")
     return out
 
 

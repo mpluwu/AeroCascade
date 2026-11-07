@@ -23,7 +23,7 @@ from cascade.training.bundle import (
     check_input,
     explain_frame,
 )
-from cascade.training.dataset import dataset_path, model_frame
+from cascade.training.dataset import dataset_path, downcast, model_frame
 from cascade.training.model import (
     choose_calibrator,
     fit_m1,
@@ -197,7 +197,7 @@ def test_train_model_end_to_end(local_mlflow: str, frames: dict[str, pd.DataFram
     for split, frame in frames.items():
         path = dataset_path(settings.data_path, split)
         path.parent.mkdir(parents=True, exist_ok=True)
-        frame.to_parquet(path, index=False)
+        downcast(frame, "float32").to_parquet(path, index=False)  # as the builder writes
     result = train_model(settings)
     assert result.model_version == "1"
     primary = settings.prediction.primary_horizon_min
@@ -233,6 +233,11 @@ def test_train_model_end_to_end(local_mlflow: str, frames: dict[str, pd.DataFram
     mlflow.set_tracking_uri(settings.mlflow.tracking_uri)
     model = mlflow.pyfunc.load_model(f"models:/{name}@{settings.registry.challenger_alias}")
     rows = load_split(settings, "test", tuple(FEATURE_NAMES)).head(4)
-    rows = rows.astype(dict.fromkeys(("origin", "dest", "carrier"), object))
+    # Shaped like a scoring request: JSON numbers are float64, codes plain strings or None.
+    codes = ("origin", "dest", "carrier")
+    rows = rows.astype(dict.fromkeys(codes, object)).astype(
+        {name: "float64" for name in FEATURE_NAMES if name not in codes}
+    )
+    rows.loc[rows.index[0], "dest"] = None
     assert len(model.predict(rows)) == 4
     assert len(model.unwrap_python_model().explain(rows, top_k=2)[0]["contributions"]) == 2
