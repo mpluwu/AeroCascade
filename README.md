@@ -94,6 +94,7 @@ The replay producer runs on the host and reads `data/events/`. Predictions land 
 | BentoML | `http://localhost:3000` | `POST /score`, `POST /model_info`, `/readyz` |
 | Processor metrics | `http://localhost:8001/metrics` | Prometheus format |
 | Scorer metrics | `http://localhost:8002/metrics` | Prometheus format |
+| OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
 
 ## Configuration
 

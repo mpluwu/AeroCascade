@@ -117,6 +117,12 @@ def test_workers_reach_services_by_their_container_names() -> None:
     )
 
 
+def test_dashboard_logs_in_as_the_read_only_role() -> None:
+    environment = services()["dashboard"]["environment"]
+    assert "POSTGRES_PASSWORD" not in environment
+    assert environment["POSTGRES_READONLY_PASSWORD"].startswith("${POSTGRES_READONLY_PASSWORD:?")
+
+
 def test_project_and_network_names_are_fixed() -> None:
     assert compose()["name"] == "cascade"
     assert compose()["networks"]["cascade"]["name"] == "cascade"
@@ -173,6 +179,7 @@ def test_published_ports_match_the_spec_table() -> None:
         "processor": ["8001"],
         "scorer": ["8002"],
         "label-sink": [],
+        "dashboard": ["8501"],
     }
 
 

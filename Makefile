@@ -14,7 +14,7 @@ COMPOSE_ALL := docker compose $(COMPOSE_ENV_FILE) --profile "*"
 CORE_LONG_RUNNING := kafka postgres redis minio mlflow
 CORE_INIT_JOBS := kafka-init minio-init
 COMPOSE_STREAM := docker compose --profile core --profile stream
-STREAM_LONG_RUNNING := bento processor scorer label-sink
+STREAM_LONG_RUNNING := bento processor scorer label-sink dashboard
 # Long enough for a first start, which also runs MLflow's database migrations.
 UP_TIMEOUT_S ?= 300
 

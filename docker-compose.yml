@@ -330,6 +330,37 @@ services:
       start_period: 20s
     networks: [cascade]
 
+  dashboard:
+    profiles: [stream]
+    image: cascade-app:dashboard
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: dashboard
+    restart: unless-stopped
+    command: ["python", "-m", "cascade.dashboard", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
+    ports: ["127.0.0.1:8501:8501"]
+    environment:
+      # The dashboard only reads, so it logs in as the read-only role (chapter 08 section 11).
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      POSTGRES_READONLY_USER: ${POSTGRES_READONLY_USER:?run make env}
+      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?run make env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks: [cascade]
 
 volumes:
   kafka-data:
