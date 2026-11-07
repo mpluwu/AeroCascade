@@ -281,6 +281,17 @@ scorer:
   max_wait_ms: 100
   shadow: true
   max_retries: 3
+  retry_backoff_s: 0.5         # wait before retry n is retry_backoff_s * 2^n
+  request_timeout_s: 10
+
+stream:                        # worker loops (chapter 06); operational only, so not in the config hash
+  processor_metrics_port: 8001
+  scorer_metrics_port: 8002
+  poll_timeout_s: 1.0          # longest a worker blocks on Kafka before it checks its other duties
+  commit_every_messages: 500   # processor and label sink commit offsets at least this often
+  run_poll_s: 2                # how often an idle processor looks for a new sim run
+  heartbeat_max_age_s: 60      # a worker whose heartbeat is older is reported unhealthy
+  replay_status_poll_s: 2      # how often the replay producer checks for a stop request
 
 dashboard:
   refresh_seconds: 5
@@ -347,7 +358,7 @@ health:
 | redis | core | redis:7.4.12 | 6379 | — |
 | minio, minio-init | core | bitnamilegacy/minio (pinned, frozen; chapter 01 §4) | 9000, 9001 | — |
 | mlflow | core | `infra/docker/mlflow.Dockerfile` | 5000 | postgres, minio |
-| bento | stream | `bentoml containerize` or `infra/docker/bento.Dockerfile` | 3000 | mlflow, redis |
+| bento | stream | app image `[serve]` running `bentoml serve` | 3000 | mlflow (redis from T4.4) |
 | processor | stream | app image `[stream]` | 8001 (metrics) | kafka, redis |
 | scorer | stream | app image `[stream]` | 8002 (metrics) | kafka, bento, postgres |
 | label-sink | stream | app image `[stream]` | — | kafka, postgres |

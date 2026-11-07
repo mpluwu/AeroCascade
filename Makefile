@@ -13,6 +13,8 @@ COMPOSE_ENV_FILE := $(if $(wildcard .env),,--env-file .env.example)
 COMPOSE_ALL := docker compose $(COMPOSE_ENV_FILE) --profile "*"
 CORE_LONG_RUNNING := kafka postgres redis minio mlflow
 CORE_INIT_JOBS := kafka-init minio-init
+COMPOSE_STREAM := docker compose --profile core --profile stream
+STREAM_LONG_RUNNING := bento processor scorer label-sink
 # Long enough for a first start, which also runs MLflow's database migrations.
 UP_TIMEOUT_S ?= 300
 
@@ -88,8 +90,13 @@ up-core: .env ## Build and start the core services; exits 0 only when all are he
 			echo "make up-core: init job $$job failed, see: make logs SERVICE=$$job" >&2; exit 1; }; \
 	done
 
-up-stream: ## Start bento and the streaming workers (T1.8)
-	$(call not_implemented,T1.8)
+# Same pattern as up-core: build, then --wait on long-running services only. bento becomes healthy
+# only once it has loaded the champion, so `make train` must have registered one.
+up-stream: up-core ## Start core plus bento and the stream workers; exits 0 only when all are healthy
+	$(COMPOSE_STREAM) build $(STREAM_LONG_RUNNING)
+	@$(COMPOSE_STREAM) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(STREAM_LONG_RUNNING) || { \
+		echo "make up-stream: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
+		echo "bento needs a champion in MLflow: run make train first." >&2; exit 1; }
 
 up-observe: ## Start prometheus, grafana, alertmanager, kafka-exporter (T5.1)
 	$(call not_implemented,T5.1)
@@ -160,11 +167,12 @@ promote: ## Promote a model: make promote VERSION=n (T5.5)
 rollback: ## Move champion back to the previous version (T5.5)
 	$(call not_implemented,T5.5)
 
-replay: ## Start a simulation run: make replay START=... END=... SPEED=300 (T1.8)
-	$(call not_implemented,T1.8)
+replay: ## Start a simulation run: make replay START=2026-07-15T00:00Z [END=...] SPEED=300
+	@test -n "$(START)" || { echo "make replay: set START, e.g. START=2026-07-15T00:00Z" >&2; exit 1; }
+	$(UV_RUN) cascade replay run --start "$(START)" $(if $(END),--end "$(END)",) --speed $(SPEED)
 
-replay-stop: ## Stop the running simulation (T1.8)
-	$(call not_implemented,T1.8)
+replay-stop: ## Stop the running simulation; it ends with RUN_END(aborted)
+	$(UV_RUN) cascade replay stop
 
 monitor: ## Run one monitoring pass over active sim runs (T5.2)
 	$(call not_implemented,T5.2)

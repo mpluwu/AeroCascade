@@ -10,7 +10,14 @@ Each group's help text names the task in the task list that delivers its command
 group holds no commands and prints its help.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import typer
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 # Tracebacks must not print local variables: a future command may hold credentials from Settings.
 app = typer.Typer(
@@ -256,6 +263,108 @@ def train_skeleton_command(
         f"(B0 {result.metrics[f'b0_valid_pr_auc_h{primary}']:.3f}), model version "
         f"{result.model_version or 'not registered'}"
     )
+
+
+def _instant(text: str) -> datetime:
+    """Parse an ISO instant for a command option; a date alone means 00:00 UTC."""
+    from datetime import UTC, datetime
+
+    from cascade.common.timeutils import parse_utc
+
+    if len(text) == 10:
+        return datetime.fromisoformat(text).replace(tzinfo=UTC)
+    return parse_utc(text.replace("Z", "+00:00"))
+
+
+@replay_app.command("run")
+def replay_run(
+    start: str = typer.Option(..., "--start", help="Simulated start, e.g. 2026-07-15T00:00Z."),
+    end: str | None = typer.Option(None, "--end", help="Simulated end. Default: start + 24 h."),
+    speed: float = typer.Option(300.0, "--speed", help="Simulated seconds per wall second."),
+    run_id: str | None = typer.Option(None, "--run-id", help="Run id. Default: sim-<date>-<hex>."),
+    max_speed: bool = typer.Option(False, "--max-speed", help="No pacing (parity tests)."),
+    drop_metar: str = typer.Option("", "--drop-metar", help="Comma list of stations to silence."),
+) -> None:
+    """Stream a historical window through Kafka on an accelerated clock."""
+    from datetime import timedelta
+
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.stream.replay_runner import run_replay
+
+    configure_logging("replay")
+    first = _instant(start)
+    last = _instant(end) if end else first + timedelta(hours=24)
+    if last <= first:
+        raise typer.BadParameter("--end must be after --start")
+    stations = frozenset(code for code in drop_metar.split(",") if code)
+    sim_run_id = run_replay(
+        get_settings(),
+        first,
+        last,
+        speed,
+        sim_run_id=run_id,
+        max_speed=max_speed,
+        drop_metar=stations,
+    )
+    typer.echo(sim_run_id)
+
+
+@replay_app.command("stop")
+def replay_stop(
+    run_id: str | None = typer.Option(None, "--run-id", help="Default: the active run."),
+) -> None:
+    """Ask a running replay to stop; it ends with RUN_END(aborted) within seconds."""
+    from cascade.common.config import get_settings
+    from cascade.stream.replay_runner import request_stop
+
+    asked = request_stop(get_settings(), run_id)
+    typer.echo(f"stop requested for {asked}" if asked else "no active run")
+
+
+@stream_app.command("processor")
+def stream_processor() -> None:
+    """Run the feature engine on the active replay and publish scoring requests."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.stream.processor import run_processor
+
+    configure_logging("processor")
+    run_processor(get_settings())
+
+
+@stream_app.command("scorer")
+def stream_scorer() -> None:
+    """Score requests in micro-batches through BentoML and store the predictions."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.stream.scorer import run_scorer
+
+    configure_logging("scorer")
+    run_scorer(get_settings())
+
+
+@stream_app.command("label-sink")
+def stream_label_sink() -> None:
+    """Write flights and labels from the replayed events."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.stream.label_sink import run_label_sink
+
+    configure_logging("label-sink")
+    run_label_sink(get_settings())
+
+
+@stream_app.command("healthcheck")
+def stream_healthcheck() -> None:
+    """Exit 0 if this container's worker loop touched its heartbeat recently."""
+    from cascade.common.config import get_settings
+    from cascade.stream.health import heartbeat_age_s
+
+    age = heartbeat_age_s()
+    if age is None or age > get_settings().stream.heartbeat_max_age_s:
+        typer.echo(f"heartbeat {'missing' if age is None else f'{age:.0f} s old'}", err=True)
+        raise typer.Exit(code=1)
 
 
 @kafka_app.command("create-topics")

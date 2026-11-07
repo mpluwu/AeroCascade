@@ -1,4 +1,4 @@
-# Local Cascade platform. Later tasks add the stream, observe, airflow, tools and live profiles.
+# Local Cascade platform: core and stream profiles. Later tasks add observe, airflow, tools and live.
 # Run it through make (up-core, down, ps, logs, check-core); `make env` creates the .env it reads.
 #
 # Rules kept here and enforced by tests/unit/test_compose_policy.py: pinned images, named volumes, a
@@ -202,6 +202,134 @@ services:
       retries: 12
       start_period: 30s
     networks: [cascade]
+
+  # --- stream profile (T1.8): scoring service and the three workers. `make up-stream` starts them
+  # together with core; the replay producer runs on the host (`make replay`).
+
+  bento:
+    profiles: [stream]
+    image: cascade-app:serve
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: serve
+    restart: unless-stopped
+    command: ["bentoml", "serve", "cascade.serving.service:CascadeScorer", "--host", "0.0.0.0", "--port", "3000"]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      # Models load through the registry alias (ADR-011). Artifacts come through the MLflow server,
+      # which proxies MinIO, so this container needs no storage credentials.
+      CASCADE__MLFLOW__TRACKING_URI: http://mlflow:5000
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      # Ready means the champion is loaded: the service raises at startup if it cannot load one.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:3000/readyz', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    networks: [cascade]
+
+  processor:
+    profiles: [stream]
+    image: cascade-app:stream
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: stream
+    restart: unless-stopped
+    command: ["cascade", "stream", "processor"]
+    ports: ["127.0.0.1:8001:8001"]
+    environment:
+      CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The loop touches a heartbeat file on every pass, waiting included; a hung loop goes stale.
+      test: ["CMD", "cascade", "stream", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 20s
+    networks: [cascade]
+
+  scorer:
+    profiles: [stream]
+    image: cascade-app:stream
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: stream
+    restart: unless-stopped
+    command: ["cascade", "stream", "scorer"]
+    ports: ["127.0.0.1:8002:8002"]
+    environment:
+      CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      CASCADE__SCORER__BENTO_URL: http://bento:3000
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      bento:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "cascade", "stream", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 20s
+    networks: [cascade]
+
+  label-sink:
+    profiles: [stream]
+    image: cascade-app:stream
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: stream
+    restart: unless-stopped
+    command: ["cascade", "stream", "label-sink"]
+    environment:
+      CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "cascade", "stream", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 20s
+    networks: [cascade]
+
 
 volumes:
   kafka-data:

@@ -86,7 +86,7 @@ BentoML provides `/healthz`, `/livez`, `/readyz` and `/metrics`.
   and a report asset.
 - **Packaging:** `bentoml.images.Image(python_version="3.11")` with the `[serve]` extra;
   `bentoml build` + `bentoml containerize` (needs docker buildx). Fallback
-  `infra/docker/bento.Dockerfile` running
+  the app image built with `EXTRAS=serve` (`cascade-app:serve`, T1.8) running
   `bentoml serve cascade.serving.service:CascadeScorer --port 3000`.
 - Models load from the registry at runtime (ADR-011), so the container needs MLflow and MinIO
   connection settings via env.

@@ -90,6 +90,33 @@ def locked_version(package: str) -> str:
 # --- The set of services ------------------------------------------------------------------------
 
 
+def test_stream_profile_matches_the_makefile_and_the_config_ports() -> None:
+    stream = {name for name, spec in services().items() if "stream" in spec["profiles"]}
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    line = re.search(r"^STREAM_LONG_RUNNING := (.*)$", makefile, re.MULTILINE)
+    assert line is not None
+    assert set(line.group(1).split()) == stream
+    settings = load_settings()
+    assert services()["processor"]["ports"] == [
+        f"127.0.0.1:{settings.stream.processor_metrics_port}:{settings.stream.processor_metrics_port}"
+    ]
+    assert services()["scorer"]["ports"] == [
+        f"127.0.0.1:{settings.stream.scorer_metrics_port}:{settings.stream.scorer_metrics_port}"
+    ]
+
+
+def test_workers_reach_services_by_their_container_names() -> None:
+    for name in ("processor", "scorer", "label-sink"):
+        environment = services()[name]["environment"]
+        assert environment["CASCADE__KAFKA__BOOTSTRAP_SERVERS"] == "kafka:19092", name
+        assert environment["CASCADE__POSTGRES__HOST"] == "postgres", name
+        assert environment["CASCADE__POSTGRES__PORT"] == "5432", name
+    assert services()["scorer"]["environment"]["CASCADE__SCORER__BENTO_URL"] == "http://bento:3000"
+    assert (
+        services()["bento"]["environment"]["CASCADE__MLFLOW__TRACKING_URI"] == "http://mlflow:5000"
+    )
+
+
 def test_project_and_network_names_are_fixed() -> None:
     assert compose()["name"] == "cascade"
     assert compose()["networks"]["cascade"]["name"] == "cascade"
@@ -142,6 +169,10 @@ def test_published_ports_match_the_spec_table() -> None:
         "minio": ["9000", "9001"],
         "minio-init": [],
         "mlflow": ["5000"],
+        "bento": ["3000"],
+        "processor": ["8001"],
+        "scorer": ["8002"],
+        "label-sink": [],
     }
 
 

@@ -74,6 +74,27 @@ what the containers get, and on a first boot it ties the volume to that value.
 `make test-integration` runs the real checks against the running stack. `make test` never needs
 docker.
 
+### Data, model and a replay
+
+```bash
+make data-sample   # BTS + METAR for scope.sample_month: download, reference, normalize (~15 min first time)
+make events        # time-ordered event log
+make features      # batch backfill of feature snapshots
+make train         # model v0, registered as cascade-del15@champion (needs make up-core)
+make up-stream     # bento, processor, scorer and label sink on top of core
+make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
+make replay-stop   # ends the active run with RUN_END(aborted)
+```
+
+The replay producer runs on the host and reads `data/events/`. Predictions land in
+`cascade.predictions`, labels in `cascade.labels`, and each run has a row in `cascade.sim_runs`.
+
+| Service | Address (localhost only) | Notes |
+|---|---|---|
+| BentoML | `http://localhost:3000` | `POST /score`, `POST /model_info`, `/readyz` |
+| Processor metrics | `http://localhost:8001/metrics` | Prometheus format |
+| Scorer metrics | `http://localhost:8002/metrics` | Prometheus format |
+
 ## Configuration
 
 Every setting lives in [`configs/default.yaml`](configs/default.yaml). Override one key with

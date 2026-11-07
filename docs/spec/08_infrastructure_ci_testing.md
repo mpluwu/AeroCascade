@@ -57,7 +57,7 @@ you pin, and set a fixed `CLUSTER_ID`):
 |---|---|---|---|
 | `infra/docker/app.Dockerfile` | `python:3.11-slim` | multi-stage uv install; build arg `EXTRAS` | processor, scorer, label-sink, monitor, dashboard, kafka-init, live pollers |
 | `infra/docker/mlflow.Dockerfile` | `python:3.11-slim` | mlflow, psycopg2-binary, boto3 | mlflow |
-| `infra/docker/bento.Dockerfile` | `python:3.11-slim` | `[serve]` extra; fallback if `bentoml containerize` is unavailable | bento |
+| `infra/docker/app.Dockerfile` with `EXTRAS=serve` | `python:3.11-slim` | `[serve]` extra, runs `bentoml serve`; replaces the planned `bento.Dockerfile` (T1.8) | bento |
 | `infra/docker/airflow.Dockerfile` | `apache/airflow:3.3.x-python3.11` | isolated `/opt/cascade-venv` with `cascade[ingest,train,monitor]` | airflow |
 Non-root users where the base image allows it. No secrets baked into images. Images that run
 LightGBM install the `libgomp1` system package.

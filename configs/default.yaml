@@ -148,6 +148,17 @@ scorer:
   max_wait_ms: 100
   shadow: true
   max_retries: 3
+  retry_backoff_s: 0.5         # wait before retry n is retry_backoff_s * 2^n
+  request_timeout_s: 10
+
+stream:                        # worker loops (chapter 06); operational only, so not in the config hash
+  processor_metrics_port: 8001
+  scorer_metrics_port: 8002
+  poll_timeout_s: 1.0          # longest a worker blocks on Kafka before it checks its other duties
+  commit_every_messages: 500   # processor and label sink commit offsets at least this often
+  run_poll_s: 2                # how often an idle processor looks for a new sim run
+  heartbeat_max_age_s: 60      # a worker whose heartbeat is older is reported unhealthy
+  replay_status_poll_s: 2      # how often the replay producer checks for a stop request
 
 dashboard:
   refresh_seconds: 5

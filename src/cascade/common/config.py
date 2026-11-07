@@ -357,6 +357,20 @@ class ScorerSettings(_Section):
     max_wait_ms: int
     shadow: bool
     max_retries: int
+    retry_backoff_s: float = Field(ge=0)
+    request_timeout_s: float = Field(gt=0)
+
+
+class StreamSettings(_Section):
+    """Polling, commit and health timings of the stream workers."""
+
+    processor_metrics_port: int
+    scorer_metrics_port: int
+    poll_timeout_s: float = Field(gt=0)
+    commit_every_messages: int = Field(gt=0)
+    run_poll_s: float = Field(gt=0)
+    heartbeat_max_age_s: float = Field(gt=0)
+    replay_status_poll_s: float = Field(gt=0)
 
 
 class DashboardSettings(_Section):
@@ -611,6 +625,7 @@ class Settings(BaseSettings):
     replay: ReplaySettings
     kafka: KafkaSettings
     scorer: ScorerSettings
+    stream: StreamSettings
     dashboard: DashboardSettings
     http: HttpSettings
     live: LiveSettings
@@ -684,7 +699,8 @@ class Settings(BaseSettings):
         * where things are: hosts, connection sections and paths, which differ between a laptop and
           a container running the identical experiment;
         * how the platform talks to other systems: HTTP etiquette, admin and health time limits,
-          replication and live polling, none of which touches a replayed result;
+          replication, live polling and the stream workers' polling and commit timings, none of
+          which touches a replayed result;
         * what only a person looks at: the project name, log settings and the dashboard's refresh.
 
         A key stays in when in doubt, such as the scorer's batching or a topic's retention: a false
@@ -696,7 +712,7 @@ class Settings(BaseSettings):
             exclude={
                 "project": {"name", "data_dir", "reports_dir", "log_level", "log_max_depth"},
                 "kafka": {"bootstrap_servers", "replication_factor", "admin_timeout_s"},
-                "scorer": {"bento_url"},
+                "scorer": {"bento_url", "retry_backoff_s", "request_timeout_s"},
                 "dashboard": {"refresh_seconds"},
                 "http": True,
                 "live": True,
@@ -705,6 +721,7 @@ class Settings(BaseSettings):
                 "mlflow": True,
                 "s3": True,
                 "health": True,
+                "stream": True,
             },
         )
 
