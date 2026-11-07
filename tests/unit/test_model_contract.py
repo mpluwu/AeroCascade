@@ -200,3 +200,30 @@ def test_train_skeleton_registers_the_champion_with_its_tags(tmp_path: Path) -> 
 
 def test_git_state_outside_a_checkout_is_unknown(tmp_path: Path) -> None:
     assert git_state(tmp_path) == ("unknown", "unknown")
+
+
+def test_service_scores_with_the_registered_champion(tmp_path: Path) -> None:
+    from cascade.serving.model_manager import ModelManager
+    from cascade.serving.schemas import ScoreRequest
+    from cascade.serving.service import score_batch
+
+    settings = project(tmp_path)
+    train_skeleton(settings, "2026-07")
+    models = ModelManager.from_settings(settings)
+    assert models.refresh() is True
+    champion = models.get("champion")
+    assert champion.version == "1"
+    rows = features(2).astype(object).where(features(2).notna(), None)
+    requests = [
+        ScoreRequest(
+            request_id=str(index),
+            flight_id=str(index),
+            feature_schema_version="fs_v1",
+            features=row.to_dict(),
+            horizon_min=120,
+        )
+        for index, row in rows.iterrows()
+    ]
+    responses = score_batch(champion, requests)
+    assert [r.model_version for r in responses] == ["1"] * len(requests)
+    assert all(0 <= r.p_del15 <= 1 for r in responses)
