@@ -31,6 +31,15 @@ def _number(value: Any, digits: int = 3) -> str:
     return f"{float(value):.{digits}f}"
 
 
+def _parameter(text: str) -> str:
+    """Show a logged parameter with four significant digits when it is a float."""
+    try:
+        value = float(text)
+    except ValueError:
+        return text
+    return text if value.is_integer() and "." not in text else f"{value:.4g}"
+
+
 def _table(frame: pd.DataFrame) -> list[str]:
     """Render a small frame as a Markdown table."""
     header = "| " + " | ".join(str(c) for c in frame.columns) + " |"
@@ -70,7 +79,7 @@ def card_text(
         "violations).",
         f"- Tuning: {_number(metrics.get('tuning_trials'), 0)} Optuna trials; parameters: "
         + ", ".join(
-            f"{key.removeprefix('lgbm_')}={params[key]}"
+            f"{key.removeprefix('lgbm_')}={_parameter(params[key])}"
             for key in (
                 "lgbm_num_leaves",
                 "lgbm_min_data_in_leaf",
@@ -175,9 +184,9 @@ def card_text(
         "- No personal data: flights, aircraft registrations and weather reports are public "
         "records.",
         "- Risk of over-reliance: a score is a ranking aid with known error rates (above), not a "
-        "verdict; the dashboard shows uncertainty (q50, q90) beside every probability.",
-        "- Performance differs between airports and times of day (slices above); a "
-        "low-traffic airport's flights can be ranked less well.",
+        "verdict; the dashboard shows q50 and q90 beside every probability (chapter 09).",
+        "- Performance is not uniform across slices (table above): check the slice before "
+        "relying on a score for a particular airport, weather category, time of day or leg.",
         "",
         "## Version history",
         "",
@@ -189,6 +198,8 @@ def card_text(
         verdict = json.loads(decision).get("decision", "?") if decision else "-"
         if item.get("skeleton") == "true":
             verdict = "skeleton (gate relaxed, T1.6)"
+        if item.get("withdrawn"):
+            verdict += f"; withdrawn: {json.loads(item['withdrawn']).get('reason', '?')}"
         lines.append(
             f"| {item['version']} | {', '.join(item['aliases']) or '-'} "
             f"| {item.get('model', 'skeleton' if item.get('skeleton') else '?')} | {verdict} |"
@@ -207,11 +218,16 @@ def write_model_card(settings: Settings, alias: str) -> Path:
     version = client.get_model_version_by_alias(name, alias)
     run_id = str(version.run_id)
     run = client.get_run(run_id)
+    # Version search results carry no aliases; the registered model has them all.
+    aliases: dict[str, list[str]] = {}
+    for alias_name, number in client.get_registered_model(name).aliases.items():
+        aliases.setdefault(str(number), []).append(alias_name)
     history: list[dict[str, Any]] = []
     for item in sorted(
         client.search_model_versions(f"name='{name}'"), key=lambda v: int(v.version)
     ):
-        history.append({"version": str(item.version), "aliases": list(item.aliases), **item.tags})
+        number = str(item.version)
+        history.append({"version": number, "aliases": sorted(aliases.get(number, [])), **item.tags})
     with tempfile.TemporaryDirectory() as scratch:
         report = Path(client.download_artifacts(run_id, "eval", scratch))
         text = card_text(

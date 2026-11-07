@@ -171,3 +171,4 @@ def test_model_card_from_a_trained_and_gated_model(
         assert section in card, section
     assert "| M1 |" in card and "| B3 |" in card
     assert "promoted" in card
+    assert f"| {result.model_version} | champion | M1 | promoted |" in card
