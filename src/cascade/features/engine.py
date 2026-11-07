@@ -130,6 +130,16 @@ class Snapshot:
         }
 
 
+def _closed_by(leg: Leg, when: datetime) -> bool:
+    """Whether the flight's departure or cancellation was known at ``when``.
+
+    The lifecycle rule asks "as of when", like every feature does, rather than "has it happened in
+    the state". In the engine's order the two agree; asked this way, a state that already holds a
+    later event still cannot drop a snapshot that was due before it (see test_future_invariance).
+    """
+    return leg.departed_by(when) or (leg.cancelled_at is not None and leg.cancelled_at <= when)
+
+
 def _optional_float(value: Any) -> float | None:
     """Read an optional number; NaN counts as missing."""
     if value is None:
@@ -406,7 +416,7 @@ class FeatureEngine:
 
     def _snapshot(self, flight_id: str, when: datetime, trigger: str) -> Snapshot | None:
         leg = self._legs.get(flight_id)
-        if leg is None or flight_id in self._closed or not self._in_window(leg, when):
+        if leg is None or _closed_by(leg, when) or not self._in_window(leg, when):
             return None
         if self.suppress_before is not None and when < self.suppress_before:
             self.counters.suppressed_triggers += 1

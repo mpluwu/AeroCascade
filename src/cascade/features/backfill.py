@@ -28,6 +28,7 @@ from cascade.common.logs import get_logger
 from cascade.common.timeutils import month_range, month_start, next_month_start
 from cascade.events.builder import iter_envelopes, read_events
 from cascade.features.engine import FeatureEngine, Snapshot
+from cascade.features.guards import assert_point_in_time
 from cascade.features.schema import CATEGORICAL_FEATURES, FEATURE_NAMES, METADATA_COLUMNS
 
 log = get_logger(__name__)
@@ -121,7 +122,9 @@ def run_backfill(settings: Settings, start: str, end: str) -> pd.DataFrame:
         if month_start(start) <= snapshot.sched_dep_utc < upper:
             table.add(snapshot)
     log.info("features.backfill_engine_done", events=len(events), **vars(engine.counters))
-    return table.frame()
+    frame = table.frame()
+    assert_point_in_time(frame, settings.prediction.scoring_window_min)
+    return frame
 
 
 def backfill(settings: Settings, start: str, end: str) -> list[BackfillResult]:
