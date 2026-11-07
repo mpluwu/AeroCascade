@@ -268,8 +268,8 @@ stages:
       nfiles: 176
     - path: src/cascade/features
       hash: md5
-      md5: bf4e71ddc8eb27a436b2a1623b434945.dir
-      size: 229381
+      md5: 226d85181010573c1aa34e0a4ed1db93.dir
+      size: 229745
       nfiles: 26
     - path: src/cascade/rotation
       hash: md5
@@ -325,3 +325,48 @@ stages:
       md5: 6706867d0713a81bb85a6c1105154eee.dir
       size: 794352195
       nfiles: 44
+  dataset:
+    cmd: cascade train dataset
+    deps:
+    - path: data/features/snapshots
+      hash: md5
+      md5: 6706867d0713a81bb85a6c1105154eee.dir
+      size: 794352195
+      nfiles: 44
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: src/cascade/training/dataset.py
+      hash: md5
+      md5: cc774bd04aae4fccf721d946d3cc498f
+      size: 11809
+    params:
+      configs/default.yaml:
+        project.seed: 42
+        splits:
+          train:
+          - '2023-01-01'
+          - '2025-06-30'
+          valid:
+          - '2025-07-01'
+          - '2025-12-31'
+          test:
+          - '2026-01-01'
+          - '2026-06-30'
+          replay:
+          - '2026-07-01'
+          - 
+        training.delay_clip_min: 300
+        training.float_dtype: float32
+        training.horizon_sampling:
+          '120': 1.0
+          default: 0.35
+        training.max_rows: 6000000
+    outs:
+    - path: data/training
+      hash: md5
+      md5: a6ff1797ae5549291b271c2133ace355.dir
+      size: 378472513
+      nfiles: 4

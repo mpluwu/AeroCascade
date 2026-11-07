@@ -152,3 +152,20 @@ stages:
           - scope.data_end
     outs:
       - data/features/snapshots
+
+  dataset:
+    cmd: cascade train dataset
+    deps:
+      - data/features/snapshots
+      - data/processed/flights
+      - src/cascade/training/dataset.py
+    params:
+      - configs/default.yaml:
+          - splits
+          - training.horizon_sampling
+          - training.max_rows
+          - training.float_dtype
+          - training.delay_clip_min
+          - project.seed
+    outs:
+      - data/training

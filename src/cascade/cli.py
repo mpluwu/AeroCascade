@@ -314,6 +314,23 @@ def features_backfill(
     typer.echo(f"{report['rows']} snapshots in {report['wall_seconds']} s -> {path}")
 
 
+@train_app.command("dataset")
+def train_dataset() -> None:
+    """Build the train, valid and test splits from the snapshots, with the manifest."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.dataset import build_datasets
+
+    configure_logging("train-dataset")
+    manifest = build_datasets(get_settings())
+    for split, info in manifest["splits"].items():
+        typer.echo(
+            f"{split}: {info['rows']} rows, {info['flights']} flights, "
+            f"base rate {info['base_rate']:.3f}, {info['first_departure'][:10]} to "
+            f"{info['last_departure'][:10]}"
+        )
+
+
 @train_app.command("skeleton")
 def train_skeleton_command(
     month: str | None = typer.Option(None, "--month", help="YYYY-MM. Default: the sample month."),

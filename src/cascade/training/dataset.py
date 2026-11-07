@@ -15,15 +15,26 @@ The rules that keep evaluation honest live here:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from cascade.common.config import Settings
+from cascade.common.fileio import atomic_write
+from cascade.common.timeutils import month_range
 from cascade.features.backfill import snapshots_path
-from cascade.features.schema import CATEGORICAL_FEATURES, FEATURE_NAMES, is_forbidden
+from cascade.features.schema import (
+    CATEGORICAL_FEATURES,
+    FEATURE_NAMES,
+    FEATURE_SCHEMA_VERSION,
+    is_forbidden,
+)
 from cascade.normalize.flights import processed_path
 
 LABEL_COLUMNS = ("y_del15", "y_dep_delay_min")
@@ -81,7 +92,9 @@ def load_labelled(settings: Settings, months: Sequence[str]) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def sample_horizons(frame: pd.DataFrame, sampling: Mapping[str, float], seed: int) -> pd.DataFrame:
+def sample_horizons(
+    frame: pd.DataFrame, sampling: Mapping[str, float], seed: int | Sequence[int]
+) -> pd.DataFrame:
     """Keep each row with its horizon's share (``training.horizon_sampling``), seeded.
 
     The primary horizon is usually kept whole; the others are thinned because neighbouring horizons
@@ -151,3 +164,121 @@ def model_frame(
         else:
             out[name] = pd.to_numeric(frame[name], errors="coerce").astype(float_dtype)
     return out
+
+
+SPLITS = ("train", "valid", "test")
+_METADATA = [
+    "flight_id",
+    "snapshot_time",
+    "trigger",
+    "tail_number",
+    "sched_dep_utc",
+    "max_source_time",
+]
+
+
+def dataset_path(data_path: Path, split: str) -> Path:
+    """Return one split's file."""
+    return data_path / "training" / f"{split}.parquet"
+
+
+def month_seed(seed: int, month: str) -> list[int]:
+    """Return the sampling seed of one month, so a month's sample never depends on the others."""
+    year, number = (int(part) for part in month.split("-"))
+    return [seed, year, number]
+
+
+def downcast(frame: pd.DataFrame, float_dtype: str) -> pd.DataFrame:
+    """Store numeric features and the delay label as ``training.float_dtype`` to halve memory."""
+    numeric = [name for name in FEATURE_NAMES if name not in CATEGORICAL_FEATURES]
+    out = frame.copy()
+    out[numeric] = out[numeric].astype(float_dtype)
+    out["y_dep_delay_min"] = out["y_dep_delay_min"].astype(float_dtype)
+    return out
+
+
+def split_frame(settings: Settings, split: str, first: date, last: date | None) -> pd.DataFrame:
+    """Build one split from the snapshot months it spans; only ``train`` is horizon-sampled.
+
+    Evaluation splits keep every time-trigger row: resampling them would change the population the
+    metrics describe (chapter 05 section 1, W4).
+    """
+    training = settings.training
+    end = last or date.fromisoformat(f"{settings.scope.data_end}-28")
+    months = month_range(first.strftime("%Y-%m"), end.strftime("%Y-%m"))
+    parts = []
+    for month in months:
+        if not snapshots_path(settings.data_path, month).is_file():
+            raise FileNotFoundError(f"no snapshots for {month}: run `make features` first")
+        labelled = load_labelled(settings, [month])
+        days = labelled["sched_dep_utc"].dt.date
+        labelled = labelled.loc[(days >= first) & (days <= end)]
+        if split == "train":
+            labelled = sample_horizons(
+                labelled, training.horizon_sampling, month_seed(settings.project.seed, month)
+            )
+        columns = [*_METADATA, *FEATURE_NAMES, *LABEL_COLUMNS]
+        parts.append(downcast(labelled[columns], training.float_dtype))
+    frame = pd.concat(parts, ignore_index=True)
+    if split == "train" and len(frame) > training.max_rows:
+        keep = np.random.default_rng(settings.project.seed).choice(
+            len(frame), training.max_rows, replace=False
+        )
+        frame = frame.iloc[np.sort(keep)].reset_index(drop=True)
+    return frame
+
+
+def build_datasets(settings: Settings) -> dict[str, Any]:
+    """Write the train, valid and test splits and a manifest; returns the manifest.
+
+    Checks run on the result, not only on the code: no flight in two splits, no forbidden column
+    among the features, and every row point-in-time correct. One split is in memory at a time
+    (the three together would need about 8 GB); only flight ids are kept for the split guard, and
+    if that guard fails every written split is removed, so a leaky dataset never stays on disk.
+    """
+    from cascade.features.guards import assert_point_in_time
+
+    bounds = {
+        "train": settings.splits.train,
+        "valid": settings.splits.valid,
+        "test": settings.splits.test,
+    }
+    check_feature_columns(FEATURE_NAMES)
+    manifest: dict[str, Any] = {"splits": {}, "feature_schema_version": FEATURE_SCHEMA_VERSION}
+    flights: dict[str, pd.DataFrame] = {}
+    for split in SPLITS:
+        frame = split_frame(settings, split, *bounds[split])
+        assert_point_in_time(frame, settings.prediction.scoring_window_min)
+        path = dataset_path(settings.data_path, split)
+        with atomic_write(path) as temp:
+            frame.to_parquet(temp, compression="zstd", index=False)
+        manifest["splits"][split] = split_summary(frame)
+        flights[split] = frame[["flight_id"]].drop_duplicates()
+        del frame
+    try:
+        for index, split in enumerate(SPLITS):
+            for other in SPLITS[index + 1 :]:
+                assert_disjoint(flights[split], flights[other])
+    except LeakageError:
+        for split in SPLITS:
+            dataset_path(settings.data_path, split).unlink(missing_ok=True)
+        raise
+    with atomic_write(settings.data_path / "training" / "manifest.json") as temp:
+        temp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def split_summary(frame: pd.DataFrame) -> dict[str, Any]:
+    """Return one split's manifest entry: sizes, date range, base rate and a content hash."""
+    digest = hashlib.sha256(pd.util.hash_pandas_object(frame, index=False).to_numpy().tobytes())
+    return {
+        "rows": len(frame),
+        "flights": int(frame["flight_id"].nunique()),
+        "first_departure": str(frame["sched_dep_utc"].min()),
+        "last_departure": str(frame["sched_dep_utc"].max()),
+        "base_rate": round(float(frame["y_del15"].mean()), 4),
+        "rows_per_horizon": {
+            str(int(h)): int(n) for h, n in frame["horizon_min"].value_counts().sort_index().items()
+        },
+        "content_hash": digest.hexdigest(),
+    }

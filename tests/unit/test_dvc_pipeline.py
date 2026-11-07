@@ -31,6 +31,7 @@ def test_stages_follow_the_spec_order() -> None:
         "build_events",
         "stats",
         "backfill_features",
+        "dataset",
     ]
 
 

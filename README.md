@@ -110,6 +110,7 @@ reruns only when its inputs or parameters changed.
 make data-full       # BTS + METAR for the whole window: download (~3 GB raw), validate, normalize
 make stats           # monthly statistics from data known before each month
 make features-full   # feature snapshots, months in parallel (features.backfill_workers; ~11 min with 4)
+make dataset         # train / valid / test splits by departure date, with a manifest (~15 min, 6 GB)
 make dvc-push        # store the outputs in MinIO (needs make up-core)
 ```
 
