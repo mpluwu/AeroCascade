@@ -202,6 +202,22 @@ def normalize_flights_command(
         )
 
 
+@events_app.command("build")
+def events_build(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Build the event log for these flight months; writes the month before and after as well."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.events.builder import build_event_log
+
+    configure_logging("events-build")
+    months = _months(start, end)
+    for result in build_event_log(get_settings(), months[0], months[-1]):
+        typer.echo(f"{result.month}: {result.rows} events, content hash {result.content_hash}")
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.

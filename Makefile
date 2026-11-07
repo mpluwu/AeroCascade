@@ -118,8 +118,14 @@ check-core: ## Prove the running core services work; exits 1 if any check fails
 kafka-topics: ## Create the Kafka topics from config, from the host
 	$(UV_RUN) cascade kafka create-topics
 
-data-sample: ## Ingest and normalize the sample month (T1.2 and T1.3)
-	$(call not_implemented,T1.2 and T1.3)
+# Order matters: the airport reference is built from the filtered BTS month, and the METAR stations
+# come from the reference. Every step skips work whose output is already complete.
+data-sample: ## Ingest and normalize the sample month (scope.sample_month)
+	$(UV_RUN) cascade ingest bts
+	$(UV_RUN) cascade ref airports
+	$(UV_RUN) cascade ingest metar
+	$(UV_RUN) cascade normalize flights
+	$(UV_RUN) cascade normalize metar
 
 data-full: ## Ingest, validate and normalize the full window (T2.1 to T2.3)
 	$(call not_implemented,T2.1 to T2.3)
@@ -127,8 +133,8 @@ data-full: ## Ingest, validate and normalize the full window (T2.1 to T2.3)
 data-report: ## Export the data report (T2.5)
 	$(call not_implemented,T2.5)
 
-events: ## Build the event log (T1.4)
-	$(call not_implemented,T1.4)
+events: ## Build the event log for the sample month and its neighbouring partitions
+	$(UV_RUN) cascade events build
 
 features: ## Backfill feature snapshots (T1.5)
 	$(call not_implemented,T1.5)

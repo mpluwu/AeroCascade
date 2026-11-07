@@ -85,6 +85,7 @@ class NormalizeReport:
     dropped_bad_schedule: int
     dropped_ambiguous_local_time: int
     dropped_duplicate_flight_id: int
+    tail_conflicts_cleared: int
     cancelled: int
     diverted: int
     missing_tail: int
@@ -186,9 +187,20 @@ def normalize_flights(
     dropped_duplicate = int(duplicate.sum())
     if dropped_duplicate:
         log.warning("normalize.flights.duplicate_ids", rows=dropped_duplicate)
-    out = out.loc[~duplicate].sort_values(
-        ["sched_dep_utc", "flight_id"], ignore_index=True, kind="mergesort"
+    out = out.loc[~duplicate]
+
+    # One aircraft cannot leave on two legs at the same instant, so when BTS gives one tail two
+    # legs with the same scheduled departure, at least one tail is wrong and nothing says which.
+    # Both lose the tail: a missing tail means "no chain", which is better than a false chain, and
+    # their events would otherwise share an id (event_id hashes type, tail and time).
+    conflict = out["tail_number"].notna() & out.duplicated(
+        ["tail_number", "sched_dep_utc"], keep=False
     )
+    tail_conflicts = int(conflict.sum())
+    if tail_conflicts:
+        log.warning("normalize.flights.tail_conflicts_cleared", rows=tail_conflicts)
+    out["tail_number"] = out["tail_number"].where(~conflict, other=None)
+    out = out.sort_values(["sched_dep_utc", "flight_id"], ignore_index=True, kind="mergesort")
     out = out[PROCESSED_COLUMNS]
 
     arrived = out["act_in_utc"].notna() & out["arr_delay_min"].notna()
@@ -202,6 +214,7 @@ def normalize_flights(
         dropped_bad_schedule=dropped_bad,
         dropped_ambiguous_local_time=dropped_ambiguous,
         dropped_duplicate_flight_id=dropped_duplicate,
+        tail_conflicts_cleared=tail_conflicts,
         cancelled=int(out["cancelled"].sum()),
         diverted=int(out["diverted"].sum()),
         missing_tail=int(out["tail_number"].isna().sum()),

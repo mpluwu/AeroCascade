@@ -265,6 +265,18 @@ def test_excluded_airport_is_dropped_and_counted() -> None:
     assert report.dropped_excluded_airport == 1
 
 
+def test_one_tail_on_two_legs_at_the_same_instant_loses_its_tail_on_both() -> None:
+    frame, report = normalize(
+        row(Flight_Number_Reporting_Airline="1"),
+        row(Flight_Number_Reporting_Airline="2", Origin="EWR", Dest="ORD", CRSDepTime="1200"),
+        row(Flight_Number_Reporting_Airline="3", CRSDepTime="1300"),
+    )
+    # 09:00 in Los Angeles and 12:00 in Newark are the same instant; 13:00 is not.
+    assert frame["tail_number"].isna().tolist() == [True, True, False]
+    assert report.tail_conflicts_cleared == 2
+    assert report.missing_tail == 2
+
+
 def test_duplicate_flight_ids_keep_the_first_row_in_source_order() -> None:
     frame, report = normalize(row(source_row=1), row(source_row=2, DepDelay="99.00"))
     assert list(frame["source_row"]) == [1]
