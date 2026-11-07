@@ -309,6 +309,22 @@ class HttpClient:
                 temp.write_bytes(_cache_entry(response))
         return response
 
+    def head(self, url: str, params: Params | None = None) -> httpx.Response:
+        """Send a HEAD request with the same retries and pacing as ``get``; never cached.
+
+        BTS answers HEAD with ``ETag``, ``Last-Modified`` and ``Content-Length``, which is enough to
+        notice a republished month without downloading 30 MB again. A 404 raises
+        ``HttpStatusError``, which the new-month probe reads as "not published yet".
+        """
+        final_url = _final_url(url, params)
+
+        def attempt() -> httpx.Response:
+            response = self._client.head(final_url)
+            _raise_unless_success(response)
+            return response
+
+        return self._with_retries(url, attempt)
+
     def download(
         self,
         url: str,

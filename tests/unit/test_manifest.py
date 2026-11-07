@@ -33,6 +33,10 @@ def test_a_line_has_every_field_the_spec_lists(tmp_path: Path) -> None:
         "downloaded_at",
         "rows",
         "notes",
+        # Additions beyond chapter 02 section 10, so a HEAD request can spot a republished file.
+        "raw_rows",
+        "last_modified",
+        "etag",
     }
     assert record["downloaded_at"] == "2026-11-05T01:00:00.000000Z"
 

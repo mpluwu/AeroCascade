@@ -984,3 +984,19 @@ def test_force_keeps_the_old_file_when_the_new_body_fails(harness: Harness, tmp_
     with pytest.raises(HttpStatusError):
         client.download(URL, dest, force=True)
     assert dest.read_bytes() == b"older but valid"
+
+
+def test_head_returns_the_headers_and_identifies_itself(harness: Harness) -> None:
+    response = harness.client([httpx.Response(200, headers={"ETag": '"abc"'})]).head(URL)
+    assert response.headers["ETag"] == '"abc"'
+    assert harness.requests[0].method == "HEAD"
+    assert harness.requests[0].headers["User-Agent"] == USER_AGENT
+
+
+def test_head_retries_a_server_error_and_reports_not_found(harness: Harness) -> None:
+    client = harness.client([httpx.Response(503), httpx.Response(200)])
+    assert client.head(URL).status_code == 200
+    assert harness.sleeps == [5]
+    with pytest.raises(HttpStatusError) as error:
+        harness.client([httpx.Response(404)]).head(URL)
+    assert error.value.status_code == 404

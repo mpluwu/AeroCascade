@@ -17,7 +17,12 @@ from cascade.common.timeutils import ensure_utc, parse_utc, to_iso_utc
 
 @dataclass(frozen=True)
 class ManifestEntry:
-    """One downloaded file. ``path`` is relative to the data directory, so clones can move."""
+    """One downloaded file. ``path`` is relative to the data directory, so clones can move.
+
+    The first nine fields are the line of chapter 02 section 10. ``raw_rows`` (every carrier, before
+    the filter), ``last_modified`` and ``etag`` are additions: the last two let a cheap HEAD request
+    notice a republished file. Older lines without them still load.
+    """
 
     source: str
     url: str
@@ -28,6 +33,9 @@ class ManifestEntry:
     downloaded_at: datetime
     rows: int | None = None
     notes: str = ""
+    raw_rows: int | None = None
+    last_modified: str | None = None
+    etag: str | None = None
 
 
 def manifest_path(data_path: Path, source: str) -> Path:

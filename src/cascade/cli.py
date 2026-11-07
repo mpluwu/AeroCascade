@@ -124,19 +124,39 @@ def ref_airports(
 def ingest_bts(
     start: str | None = _START_OPTION,
     end: str | None = _END_OPTION,
+    check_revisions: bool = typer.Option(
+        False,
+        "--check-revisions",
+        help="Ask BTS (HEAD) whether a downloaded month changed; re-ingest it if its checksum did.",
+    ),
 ) -> None:
-    """Download BTS months one at a time and keep the carriers in scope."""
+    """Download BTS months one at a time, keep the carriers in scope, report rows per month."""
     from cascade.common.config import get_settings
+    from cascade.common.fileio import atomic_write
     from cascade.common.http_client import HttpClient
     from cascade.common.logs import configure_logging
-    from cascade.ingest.bts import ingest_month
+    from cascade.ingest.bts import ingest_month, month_report
 
     configure_logging("ingest-bts")
     settings = get_settings()
+    months = _months(start, end)
+    revised = []
     with HttpClient(settings.http, cache_dir=settings.http_cache_path) as client:
-        for month in _months(start, end):
-            result = ingest_month(settings, client, month)
-            typer.echo(f"{month}: {result.rows} in-scope rows, cached zip: {result.from_cache}")
+        for month in months:
+            result = ingest_month(settings, client, month, check_revision=check_revisions)
+            if result.revised:
+                revised.append(month)
+            typer.echo(
+                f"{month}: {result.raw_rows or '?'} rows, {result.rows} in scope, "
+                f"cached zip: {result.from_cache}{', REVISED' if result.revised else ''}"
+            )
+    report = month_report(settings.data_path, months)
+    path = settings.reports_path / "data" / "bts_months.csv"
+    with atomic_write(path) as temp:
+        report.to_csv(temp, index=False)
+    typer.echo(f"month report: {path}")
+    if revised:
+        typer.echo(f"revised months, record them in project notes: {', '.join(revised)}")
 
 
 @ingest_app.command("metar")

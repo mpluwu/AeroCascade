@@ -15,6 +15,7 @@ from cascade.ingest.bts import (
     ingest_month,
     interim_path,
     is_valid_zip,
+    month_report,
     zip_path,
 )
 from cascade.ingest.manifest import latest_entries
@@ -82,6 +83,7 @@ def test_filter_records_lineage_counted_before_the_filter(tmp_path: Path) -> Non
     frame = filter_zip(make_zip(tmp_path / "m.zip"), ("UA",))
     assert list(frame["source_row"]) == [1, 2]
     assert set(frame["source_file"]) == {"m.zip"}
+    assert frame.attrs["raw_rows"] == 3
 
 
 def test_filter_drops_unused_and_unnamed_columns(tmp_path: Path) -> None:
@@ -125,7 +127,8 @@ def test_ingest_writes_zip_parquet_and_manifest_then_reruns_without_a_request(
         first = ingest_month(settings, client, "2026-07")
         second = ingest_month(settings, client, "2026-07")
 
-    assert len(requests) == 1
+    # One GET for the zip and one HEAD for its validators; the rerun sends nothing.
+    assert [r.method for r in requests] == ["GET", "HEAD"]
     assert (first.rows, first.from_cache) == (2, False)
     assert (second.rows, second.from_cache) == (2, True)
     assert len(pd.read_parquet(interim_path(settings.data_path, "2026-07"))) == 2
@@ -151,7 +154,7 @@ def test_ingest_rebuilds_a_missing_parquet_without_downloading(tmp_path: Path) -
         ingest_month(settings, client, "2026-07")
         interim_path(settings.data_path, "2026-07").unlink()
         ingest_month(settings, client, "2026-07")
-    assert len(requests) == 1
+    assert [r.method for r in requests] == ["GET", "HEAD"]
     assert interim_path(settings.data_path, "2026-07").is_file()
 
 
@@ -164,3 +167,82 @@ def test_a_bad_zip_is_retried_and_never_kept(tmp_path: Path) -> None:
     with client_for(settings, transport) as client, pytest.raises(Exception, match="gave up"):
         ingest_month(settings, client, "2026-07")
     assert not zip_path(settings.data_path, "2026-07").exists()
+
+
+class Server:
+    """A fake BTS: serves one body per GET and the given validators on GET and HEAD."""
+
+    def __init__(self, body: bytes, etag: str = '"v1"') -> None:
+        self.body = body
+        self.etag = etag
+        self.methods: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.methods.append(request.method)
+        headers = {
+            "ETag": self.etag,
+            "Last-Modified": "Mon, 21 Sep 2026 17:58:11 GMT",
+            "Content-Length": str(len(self.body)),
+        }
+        if request.method == "HEAD":
+            return httpx.Response(200, headers=headers)
+        return httpx.Response(200, headers=headers, content=self.body)
+
+
+def test_first_download_records_validators_and_raw_rows(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    server = Server(zip_bytes(tmp_path))
+    with client_for(settings, httpx.MockTransport(server)) as client:
+        result = ingest_month(settings, client, "2026-07")
+    entry = next(iter(latest_entries(settings.data_path, "bts").values()))
+    assert (entry.etag, entry.raw_rows, result.raw_rows) == ('"v1"', 3, 3)
+    assert entry.last_modified == "Mon, 21 Sep 2026 17:58:11 GMT"
+
+
+def test_revision_check_of_an_unchanged_month_sends_only_a_head(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    server = Server(zip_bytes(tmp_path))
+    with client_for(settings, httpx.MockTransport(server)) as client:
+        ingest_month(settings, client, "2026-07")
+        server.methods.clear()
+        result = ingest_month(settings, client, "2026-07", check_revision=True)
+    assert server.methods == ["HEAD"]
+    assert result.from_cache and not result.revised
+
+
+def test_a_republished_month_with_new_bytes_is_reingested_and_flagged(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    server = Server(zip_bytes(tmp_path))
+    with client_for(settings, httpx.MockTransport(server)) as client:
+        first = ingest_month(settings, client, "2026-07")
+        old_sha = next(iter(latest_entries(settings.data_path, "bts").values())).sha256
+        revised_body = CSV + "2026-07-02,UA,N3,0125,SFO,ORD,1000,5.00,0.00,,x,\n"
+        server.body, server.etag = zip_bytes(tmp_path, revised_body), '"v2"'
+        second = ingest_month(settings, client, "2026-07", check_revision=True)
+    assert (first.rows, second.rows) == (2, 3)
+    assert second.revised
+    entry = next(iter(latest_entries(settings.data_path, "bts").values()))
+    assert entry.notes == f"revised; previous sha256 {old_sha}"
+    assert entry.etag == '"v2"'
+    assert len(pd.read_parquet(interim_path(settings.data_path, "2026-07"))) == 3
+
+
+def test_new_validators_with_the_same_bytes_are_not_a_revision(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    server = Server(zip_bytes(tmp_path))
+    with client_for(settings, httpx.MockTransport(server)) as client:
+        ingest_month(settings, client, "2026-07")
+        server.etag = '"v2"'
+        result = ingest_month(settings, client, "2026-07", check_revision=True)
+    assert not result.revised
+    assert server.methods.count("GET") == 2
+
+
+def test_month_report_lists_every_month_and_marks_missing_ones(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    with client_for(settings, httpx.MockTransport(Server(zip_bytes(tmp_path)))) as client:
+        ingest_month(settings, client, "2026-07")
+    report = month_report(settings.data_path, ["2026-06", "2026-07"])
+    assert report["month"].tolist() == ["2026-06", "2026-07"]
+    assert report.loc[0, "notes"] == "missing"
+    assert (report.loc[1, "raw_rows"], report.loc[1, "in_scope_rows"]) == (3, 2)
