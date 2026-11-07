@@ -136,8 +136,8 @@ data-report: ## Export the data report (T2.5)
 events: ## Build the event log for the sample month and its neighbouring partitions
 	$(UV_RUN) cascade events build
 
-features: ## Backfill feature snapshots (T1.5)
-	$(call not_implemented,T1.5)
+features: ## Backfill feature snapshots for the sample month
+	$(UV_RUN) cascade features backfill
 
 stats: ## Compute the monthly stats (T3.1)
 	$(call not_implemented,T3.1)

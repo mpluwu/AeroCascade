@@ -218,6 +218,22 @@ def events_build(
         typer.echo(f"{result.month}: {result.rows} events, content hash {result.content_hash}")
 
 
+@features_app.command("backfill")
+def features_backfill(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Run the feature engine over the event log and write snapshots by departure month."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.features.backfill import backfill
+
+    configure_logging("features-backfill")
+    months = _months(start, end)
+    for result in backfill(get_settings(), months[0], months[-1]):
+        typer.echo(f"{result.month}: {result.rows} snapshots, content hash {result.content_hash}")
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.
