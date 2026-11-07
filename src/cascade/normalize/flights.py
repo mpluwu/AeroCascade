@@ -11,7 +11,7 @@ would look like a flight that never happened, so ``NormalizeReport`` accounts fo
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +92,7 @@ class NormalizeReport:
     arrived_checked: int
     time_inconsistent: int
     time_consistency: float
+    quarantined: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-ready copy for the report file and the log line."""
@@ -290,13 +291,27 @@ def processed_path(data_path: Path, month: str) -> Path:
 
 
 def normalize_month(settings: Settings, month: str) -> NormalizeReport:
-    """Normalize one filtered month to Parquet and write its report; safe to run again."""
+    """Normalize and validate one filtered month, then write it; safe to run again.
+
+    ``bts_processed`` is the last gate: quarantined rows go to ``data/quarantine/bts/``, and a
+    failed critical rule raises ``CriticalValidationError`` before anything is written, so a
+    broken month can never reach the event log.
+    """
+    from cascade.validate.datasets import validate_flights, write_quarantine, write_results
+    from cascade.validate.runner import raise_if_critical
+    from cascade.validate.suites import FLIGHTS_SUITE
+
     data_path = settings.data_path
     raw = pd.read_parquet(interim_path(data_path, month))
     airports = pd.read_parquet(data_path / "reference" / "airports.parquet")
     frame, report = normalize_flights(raw, airports, settings)
+    verdict = validate_flights(settings, frame, month)
+    write_results(settings.reports_path, verdict.results)
+    raise_if_critical(verdict, FLIGHTS_SUITE, month)
+    write_quarantine(data_path, "bts", month, verdict.quarantined)
+    report = replace(report, rows_out=len(verdict.clean), quarantined=len(verdict.quarantined))
     with atomic_write(processed_path(data_path, month)) as temp:
-        frame.to_parquet(temp, compression="zstd", index=False)
+        verdict.clean.to_parquet(temp, compression="zstd", index=False)
     log.info("normalize.flights.month_ready", month=month, **report.as_dict())
     if report.time_consistency < settings.validation.min_time_consistency:
         log.warning(

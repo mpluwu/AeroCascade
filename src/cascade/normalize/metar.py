@@ -234,6 +234,8 @@ def normalize_year(
 
     One station can serve two airports, so its file is read once per airport, and each airport gets
     rows under its own code. Rows are sorted so reruns write identical content (golden rule 5).
+    ``metar_processed`` runs before the write: rows out of range go to ``data/quarantine/metar/``,
+    and a failed critical rule raises before anything is written.
     """
     data_path = settings.data_path
     table = (
@@ -265,6 +267,15 @@ def normalize_year(
     combined = pd.concat(frames, ignore_index=True).sort_values(
         ["station_iata", "obs_time_utc", "raw_metar"], ignore_index=True, kind="mergesort"
     )
+    from cascade.validate.datasets import validate_metar, write_quarantine, write_results
+    from cascade.validate.runner import raise_if_critical
+    from cascade.validate.suites import METAR_SUITE
+
+    verdict = validate_metar(settings, combined, year)
+    write_results(settings.reports_path, verdict.results)
+    raise_if_critical(verdict, METAR_SUITE, str(year))
+    write_quarantine(data_path, "metar", str(year), verdict.quarantined)
+    combined = verdict.clean
     with atomic_write(processed_path(data_path, year)) as temp:
         combined.to_parquet(temp, compression="zstd", index=False)
     log.info("normalize.metar.year_ready", year=year, rows=len(combined), missing=len(missing))

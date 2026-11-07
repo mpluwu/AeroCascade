@@ -284,6 +284,16 @@ def build_assets(settings: Settings) -> list[Asset]:
         Asset(diagram, "component diagram, copied from docs/spec/01_architecture.md section 1")
     ]
     entries += data_overview(settings, settings.scope.sample_month, assets)
+    from cascade.validate.datasets import summary_table
+
+    summary = summary_table(settings.reports_path)
+    if not summary.empty:
+        path = assets / "data" / "validation_summary.csv"
+        with atomic_write(path) as temp:
+            summary.to_csv(temp, index=False)
+        entries.append(
+            Asset(path, "every validation rule per partition: level, verdict, unexpected rows")
+        )
     latency = assets / "skeleton_latency.json"
     if latency.is_file():
         entries.append(

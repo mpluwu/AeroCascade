@@ -178,6 +178,15 @@ class ValidationSettings(_Section):
 
     time_consistency_tolerance_min: float = Field(ge=0)
     min_time_consistency: float = Field(ge=0, le=1)
+    sched_block_min_range: tuple[float, float]
+    min_act_out_share: float = Field(ge=0, le=1)
+    min_tail_share: float = Field(ge=0, le=1)
+    row_count_tolerance: float = Field(ge=0)
+    row_count_trailing_months: int = Field(gt=0)
+    metar_min_reports_per_station_month: int = Field(ge=0)
+    metar_max_vis_missing_share: float = Field(ge=0, le=1)
+    metar_wind_kt_max: float = Field(gt=0)
+    metar_ceiling_ft_max: float = Field(gt=0)
 
 
 class PredictionSettings(_Section):

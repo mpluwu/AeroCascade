@@ -124,7 +124,7 @@ data/
   processed/flights/year={YYYY}/month={MM}/part-0.parquet
   processed/metar/year={YYYY}/part-0.parquet
   processed/taf/year={YYYY}/part-0.parquet          (P1)
-  quarantine/{dataset}/{run_ts}.parquet
+  quarantine/{dataset}/{partition}.parquet           (one file per month or year; empty if none)
   events/{YYYY-MM}.parquet                           (partitioned by available_at month)
   features/snapshots/{YYYY-MM}.parquet               (by scheduled-departure month)
   features/airport_state/{YYYY-MM}.parquet
@@ -167,7 +167,16 @@ reference:                     # airports and weather-station mapping (chapter 0
 
 validation:                    # thresholds shared by normalizers and the GX suites (T2.3)
   time_consistency_tolerance_min: 5
-  min_time_consistency: 0.995
+  min_time_consistency: 0.995  # also the warn limit on the time_inconsistent share
+  sched_block_min_range: [15, 1000]
+  min_act_out_share: 0.995     # non-cancelled flights with a gate-out time
+  min_tail_share: 0.98         # non-cancelled flights with a tail number
+  row_count_tolerance: 0.30    # a month within +-30% of the trailing mean
+  row_count_trailing_months: 6
+  metar_min_reports_per_station_month: 500
+  metar_max_vis_missing_share: 0.20
+  metar_wind_kt_max: 150
+  metar_ceiling_ft_max: 30000
 
 prediction:
   delay_threshold_min: 15

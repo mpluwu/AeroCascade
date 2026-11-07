@@ -443,6 +443,80 @@ def report_assets() -> None:
     typer.echo(f"{len(entries)} assets in {settings.reports_path / 'assets'}")
 
 
+def _report_verdicts(results: list, failed: list[str]) -> None:  # type: ignore[type-arg]
+    """Print failed rules of one partition and remember critical ones."""
+    for result in results:
+        if not result.success:
+            typer.echo(
+                f"  {result.level:<10} {result.rule}: {result.unexpected_count} of "
+                f"{result.element_count} ({result.description})"
+            )
+            if result.level == "critical":
+                failed.append(f"{result.partition} {result.rule}")
+
+
+@validate_app.command("flights")
+def validate_flights_command(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Run bts_processed again on processed months, read-only; exit 1 on a critical failure."""
+    import pandas as pd
+
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.normalize.flights import processed_path
+    from cascade.validate.datasets import validate_flights, write_results
+
+    configure_logging("validate-flights", level="WARNING")
+    settings = get_settings()
+    failed: list[str] = []
+    for month in _months(start, end):
+        path = processed_path(settings.data_path, month)
+        if not path.is_file():
+            typer.echo(f"{month}: not processed")
+            failed.append(f"{month} missing")
+            continue
+        verdict = validate_flights(settings, pd.read_parquet(path), month)
+        write_results(settings.reports_path, verdict.results)
+        typer.echo(
+            f"{month}: {sum(r.success for r in verdict.results)}/{len(verdict.results)} "
+            "rules passed"
+        )
+        _report_verdicts(verdict.results, failed)
+    if failed:
+        raise typer.Exit(code=1)
+
+
+@validate_app.command("metar")
+def validate_metar_command(
+    start: str | None = _START_OPTION,
+    end: str | None = _END_OPTION,
+) -> None:
+    """Run metar_processed again on processed years, read-only; exit 1 on a critical failure."""
+    import pandas as pd
+
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.normalize.metar import processed_path
+    from cascade.validate.datasets import validate_metar, write_results
+
+    configure_logging("validate-metar", level="WARNING")
+    settings = get_settings()
+    failed: list[str] = []
+    for year in sorted({int(month[:4]) for month in _months(start, end)}):
+        verdict = validate_metar(
+            settings, pd.read_parquet(processed_path(settings.data_path, year)), year
+        )
+        write_results(settings.reports_path, verdict.results)
+        typer.echo(
+            f"{year}: {sum(r.success for r in verdict.results)}/{len(verdict.results)} rules passed"
+        )
+        _report_verdicts(verdict.results, failed)
+    if failed:
+        raise typer.Exit(code=1)
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.
