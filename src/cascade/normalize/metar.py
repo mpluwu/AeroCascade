@@ -282,6 +282,25 @@ def normalize_year(
     return len(combined), missing
 
 
+def station_month_report(settings: Settings, months: Sequence[str]) -> pd.DataFrame:
+    """Return reports and missing-visibility share per station and month, for the given months.
+
+    This is T2.2's per station-month count report; the validation warnings judge the same table.
+    """
+    from cascade.validate.suites import station_month_view
+
+    frames = []
+    for year in sorted({int(month[:4]) for month in months}):
+        path = processed_path(settings.data_path, year)
+        if path.is_file():
+            frames.append(pd.read_parquet(path, columns=["station_iata", "obs_time_utc", "vis_sm"]))
+    if not frames:
+        return pd.DataFrame(columns=["station_iata", "month", "reports", "vis_missing"])
+    table = station_month_view(pd.concat(frames, ignore_index=True))
+    table = table.loc[table["month"].isin(set(months))]
+    return table.sort_values(["station_iata", "month"], ignore_index=True)
+
+
 def station_sids(settings: Settings) -> Sequence[str]:
     """Return the mapped station ids, for ``--stations auto``."""
     path = settings.data_path / "reference" / "station_map.parquet"

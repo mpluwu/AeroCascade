@@ -222,3 +222,23 @@ def test_a_column_iem_stops_sending_becomes_missing() -> None:
     obs = normalize(row).iloc[0]
     assert np.isnan(obs["gust_kt"])
     assert np.isnan(obs["precip_1h_in"])
+
+
+def test_station_month_report_counts_reports_inside_the_months(tmp_path: Any) -> None:
+    from cascade.normalize.metar import processed_path, station_month_report
+
+    settings = load_settings(project={"data_dir": str(tmp_path)})
+    times = pd.date_range("2026-06-30 22:00", periods=6, freq="h", tz="UTC")
+    frame = pd.DataFrame(
+        {
+            "station_iata": "SFO",
+            "obs_time_utc": times,
+            "vis_sm": [10.0, None, 10.0, 10.0, None, 10.0],
+        }
+    )
+    processed_path(settings.data_path, 2026).parent.mkdir(parents=True)
+    frame.to_parquet(processed_path(settings.data_path, 2026))
+    report = station_month_report(settings, ["2026-07"])
+    assert report.to_dict("records") == [
+        {"station_iata": "SFO", "month": "2026-07", "reports": 4, "vis_missing": 0.25}
+    ]

@@ -198,14 +198,25 @@ def normalize_metar_command(
 ) -> None:
     """Build the normalized METAR table for every calendar year the months touch."""
     from cascade.common.config import get_settings
+    from cascade.common.fileio import atomic_write
     from cascade.common.logs import configure_logging
-    from cascade.normalize.metar import normalize_year
+    from cascade.normalize.metar import normalize_year, station_month_report
 
     configure_logging("normalize-metar")
     settings = get_settings()
-    for year in sorted({int(month[:4]) for month in _months(start, end)}):
+    months = _months(start, end)
+    for year in sorted({int(month[:4]) for month in months}):
         rows, missing = normalize_year(settings, year)
         typer.echo(f"{year}: {rows} observations; stations with no file: {missing or 'none'}")
+    report = station_month_report(settings, months)
+    path = settings.reports_path / "data" / "metar_station_months.csv"
+    with atomic_write(path) as temp:
+        report.to_csv(temp, index=False)
+    low = report.loc[report["reports"] < settings.validation.metar_min_reports_per_station_month]
+    typer.echo(
+        f"station-months: {len(report)}, reports per station-month min {report['reports'].min()} "
+        f"median {report['reports'].median():.0f}; below threshold: {len(low)} -> {path}"
+    )
 
 
 @normalize_app.command("flights")
