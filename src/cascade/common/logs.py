@@ -250,6 +250,12 @@ def _take_over_library_loggers() -> None:
             logger.setLevel(logging.NOTSET)
 
 
+# Libraries whose INFO lines describe their own internals and arrive many times a second. Feast logs
+# "Registry cache expired, so refreshing" on every read once its 60 s cache lapses, which would bury
+# the processor's own lines. Their warnings and errors still come through.
+QUIET_LIBRARY_LOGGERS: dict[str, int] = {"feast": logging.WARNING}
+
+
 def configure_logging(
     service: str, level: str | int | None = None, stream: TextIO | None = None
 ) -> None:
@@ -303,6 +309,8 @@ def configure_logging(
     root.handlers[:] = [handler]
     root.setLevel(level if level is not None else project.log_level)
     _take_over_library_loggers()
+    for name, quiet_level in QUIET_LIBRARY_LOGGERS.items():
+        logging.getLogger(name).setLevel(quiet_level)
     logging.captureWarnings(True)
 
 

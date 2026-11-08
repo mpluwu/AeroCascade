@@ -36,7 +36,7 @@ def _numeric(group: Group, *names: str) -> list[FeatureSpec]:
     return [FeatureSpec(name, "numeric", group) for name in names]
 
 
-_WEATHER_FIELDS = (
+WEATHER_FIELDS = (
     "vis_sm",
     "ceiling_ft",
     "wind_kt",
@@ -90,8 +90,8 @@ FEATURES: tuple[FeatureSpec, ...] = (
         "upstream_max_delay_min",
         "upstream_unresolved_legs",
     ),
-    *_numeric("weather", *(f"o_{field}" for field in _WEATHER_FIELDS)),
-    *_numeric("weather", *(f"d_{field}" for field in _WEATHER_FIELDS)),
+    *_numeric("weather", *(f"o_{field}" for field in WEATHER_FIELDS)),
+    *_numeric("weather", *(f"d_{field}" for field in WEATHER_FIELDS)),
     *_numeric(
         "congestion",
         "o_dep_delay_mean_60m",

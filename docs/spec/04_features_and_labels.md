@@ -203,9 +203,11 @@ BTS months from `scope.stats_start` up to `scope.data_start` are ingested for th
     source `data/features/airport_state/*.parquet`; ttl 3 h.
   - `route_stats`, `origin_hour_stats`, `airport_stats` (entity airport: `origin_min_turn_min`):
     FileSource over `data/features/stats/...`; ttl 62 days;
-    loaded with `feast materialize-incremental` after `make stats`.
+    loaded with `cascade feast materialize --as-of T` (explicit dates, not wall time) after
+    `make stats` and `cascade feast export-stats` (project notes, Feast rows).
 - Two configs with the same definitions: `feature_store.sim.yaml` (project `cascade_sim`, Redis
   db 0) and `feature_store.live.yaml` (project `cascade_live`, Redis db 1).
+  The sim project sets `skip_dedup: true`, so a run replaying an earlier day overwrites the last run.
 - Writers: the processor pushes `airport_state` every 15 simulated minutes per airport (batched);
   the live updater (P1) pushes to the live project.
 - Readers: dashboard (airport panels), BentoML `/what_if` (origin and destination through join-key

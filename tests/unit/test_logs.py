@@ -629,6 +629,16 @@ def test_a_library_level_cannot_get_past_the_configured_one(stream: io.StringIO)
     assert [line["event"] for line in lines(stream)] == ["shown"]
 
 
+def test_feast_internals_stay_below_warning_even_at_info(stream: io.StringIO) -> None:
+    # Feast's registry logs "Registry cache expired" at INFO on every read once its cache lapses.
+    configure_logging("svc", level="INFO", stream=stream)
+    registry = logging.getLogger("feast.infra.registry.registry")
+    registry.info("Registry cache expired, so refreshing")
+    registry.warning("registry unreadable")
+    logging.getLogger("cascade.featurestore").info("ours")
+    assert [line["event"] for line in lines(stream)] == ["registry unreadable", "ours"]
+
+
 def test_a_logger_that_writes_nothing_keeps_its_chosen_level(stream: io.StringIO) -> None:
     quiet = logging.getLogger("cascade_test_lib.quiet")
     quiet.addHandler(logging.NullHandler())

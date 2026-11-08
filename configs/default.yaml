@@ -207,6 +207,14 @@ redis:
   port: 6379
   db: 0
 
+feast:                         # online features for the UI and what-if (chapter 04 §11); never a model input
+  repo_dir: feature_repo       # feature_store.{sim,live}.yaml; the registry lives in data/feast/{mode}/
+  projects: {sim: cascade_sim, live: cascade_live}
+  redis_dbs: {sim: 0, live: 1}
+  push_interval_min: 15        # airport_state every 15 simulated minutes per airport (processor, backfill)
+  airport_state_ttl_hours: 3
+  stats_ttl_days: 62
+
 mlflow:
   tracking_uri: http://localhost:5000
   healthcheck_experiment: cascade-healthcheck

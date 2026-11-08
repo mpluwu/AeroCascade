@@ -12,7 +12,7 @@ group holds no commands and prints its help.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import typer
 
@@ -67,6 +67,10 @@ evaluate_app = _group(
 )
 registry_app = _group(
     "registry", "Apply the promotion gate, promote a version or roll back. Delivered by T5.5."
+)
+feast_app = _group(
+    "feast",
+    "Register, load and inspect the Feast projects (airport state, statistics). Delivered by T4.5.",
 )
 replay_app = _group(
     "replay", "Stream a historical window through Kafka on an accelerated clock. Delivered by T1.8."
@@ -453,6 +457,82 @@ def _instant(text: str) -> datetime:
     if len(text) == 10:
         return datetime.fromisoformat(text).replace(tzinfo=UTC)
     return parse_utc(text.replace("Z", "+00:00"))
+
+
+_FEAST_MODE = typer.Option("sim", "--mode", help="Feast project: sim or live.")
+
+
+def _feast_mode(mode: str) -> Literal["sim", "live"]:
+    """Check a ``--mode`` value; Typer has no literal choices for an option on its own."""
+    if mode == "sim":
+        return "sim"
+    if mode == "live":
+        return "live"
+    raise typer.BadParameter("--mode is sim or live")
+
+
+@feast_app.command("apply")
+def feast_apply(mode: str = _FEAST_MODE) -> None:
+    """Register the entities, views and the what-if service (same as `feast apply`)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.featurestore import store as fs
+
+    configure_logging("feast")
+    settings = get_settings()
+    store = fs.open_store(settings, _feast_mode(mode))
+    names = fs.apply(store, settings)
+    typer.echo(f"{store.project}: registered {', '.join(names)}")
+
+
+@feast_app.command("export-stats")
+def feast_export_stats() -> None:
+    """Write the Feast sources of the statistics views from the monthly tables."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.featurestore import store as fs
+
+    configure_logging("feast")
+    result = fs.export_stats(get_settings())
+    typer.echo(
+        f"{len(result.months)} months, {result.months[0]}..{result.months[-1]}: {result.rows}"
+    )
+
+
+@feast_app.command("materialize")
+def feast_materialize(
+    as_of: str = typer.Option(
+        ..., "--as-of", help="Load the values in effect at this instant, e.g. 2026-07-15T06:00Z."
+    ),
+    mode: str = _FEAST_MODE,
+) -> None:
+    """Load the online store as of a (historical) instant: explicit dates, never wall time."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.featurestore import store as fs
+
+    configure_logging("feast")
+    settings = get_settings()
+    store = fs.open_store(settings, _feast_mode(mode))
+    views = fs.materialize(store, settings, _instant(as_of))
+    typer.echo(f"{store.project}: loaded {', '.join(views)} as of {as_of}")
+
+
+@feast_app.command("show")
+def feast_show(
+    airports: str = typer.Option("SFO,ORD,EWR", "--airports", help="Comma-separated IATA codes."),
+    mode: str = _FEAST_MODE,
+) -> None:
+    """Print the latest online airport state, to check that pushes and loads arrived."""
+    from cascade.common.config import get_settings
+    from cascade.featurestore import store as fs
+
+    settings = get_settings()
+    store = fs.open_store(settings, _feast_mode(mode))
+    codes = [code.strip().upper() for code in airports.split(",") if code.strip()]
+    frame = fs.read_airport_states(store, codes)
+    columns = ["airport", "event_timestamp", "fltcat", "vis_sm", "ceiling_ft", "overdue_deps_now"]
+    typer.echo(frame[columns].to_string(index=False))
 
 
 @replay_app.command("run")

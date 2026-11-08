@@ -437,6 +437,21 @@ class RedisSettings(_Section):
     db: int
 
 
+class FeastSettings(_Section):
+    """Feast projects, Redis databases and the airport-state push interval (chapter 04 section 11).
+
+    Feast serves the dashboard and the what-if API; models only see the vector inside a scoring
+    request (ADR-003), so these keys cannot change a model and stay out of the config hash.
+    """
+
+    repo_dir: Path
+    projects: ReadOnlyMapping[Literal["sim", "live"], str]
+    redis_dbs: ReadOnlyMapping[Literal["sim", "live"], int]
+    push_interval_min: int = Field(gt=0)
+    airport_state_ttl_hours: int = Field(gt=0)
+    stats_ttl_days: int = Field(gt=0)
+
+
 class MlflowSettings(_Section):
     """MLflow tracking server."""
 
@@ -643,6 +658,7 @@ class Settings(BaseSettings):
     live: LiveSettings
     postgres: PostgresSettings
     redis: RedisSettings
+    feast: FeastSettings
     mlflow: MlflowSettings
     s3: S3Settings
     health: HealthSettings
@@ -731,6 +747,7 @@ class Settings(BaseSettings):
                 "live": True,
                 "postgres": True,
                 "redis": True,
+                "feast": True,
                 "mlflow": True,
                 "s3": True,
                 "health": True,

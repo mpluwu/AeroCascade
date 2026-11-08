@@ -146,12 +146,14 @@ stages:
           - features.ceiling_cap_ft
           - features.visibility_cap_sm
           - features.holiday_window_days
+          - feast.push_interval_min
           - replay.warmup_hours
           - scope.hubs
           - scope.data_start
           - scope.data_end
     outs:
       - data/features/snapshots
+      - data/features/airport_state
 
   dataset:
     cmd: cascade train dataset

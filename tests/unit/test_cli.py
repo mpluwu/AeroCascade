@@ -19,6 +19,7 @@ GROUPS = (
     "train",
     "evaluate",
     "registry",
+    "feast",
     "replay",
     "stream",
     "live",
@@ -67,7 +68,15 @@ def test_bare_group_prints_help(group: str) -> None:
 
 @pytest.mark.parametrize(
     ("group", "command"),
-    [("kafka", "create-topics"), ("kafka", "list-topics"), ("check", "core")],
+    [
+        ("kafka", "create-topics"),
+        ("kafka", "list-topics"),
+        ("check", "core"),
+        ("feast", "apply"),
+        ("feast", "export-stats"),
+        ("feast", "materialize"),
+        ("feast", "show"),
+    ],
 )
 def test_delivered_commands_exist(group: str, command: str) -> None:
     assert re.search(rf"^[\s│|]*{command}\s", _help_text(group), flags=re.MULTILINE)

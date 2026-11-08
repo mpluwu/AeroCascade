@@ -83,7 +83,7 @@ prediction takes to appear after its trigger (`reports/assets/skeleton_latency.j
 ```bash
 make data-sample   # BTS + METAR for scope.sample_month: download, reference, normalize (~15 min first time)
 make events        # time-ordered event log
-make features      # batch backfill of feature snapshots (sample month)
+make features      # batch backfill of feature snapshots and airport states (sample month)
 uv run cascade train skeleton   # model v0, registered as cascade-del15@champion (needs make up-core)
 make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
@@ -114,6 +114,25 @@ make dataset         # train / valid / test splits by departure date, with a man
 make evaluate        # baselines B0-B3 on valid and test -> reports/eval/baselines and MLflow (~75 s, 6 GB)
 make dvc-push        # store the outputs in MinIO (needs make up-core)
 ```
+
+### Online features (Feast)
+
+Feast serves airport state and statistics to the dashboard and the what-if API; models never read
+it (ADR-003). The definitions live in `cascade.featurestore` and are exposed to the Feast CLI by
+[`feature_repo/`](feature_repo/) (`feature_store.sim.yaml`, project `cascade_sim`, Redis db 0;
+`feature_store.live.yaml`, project `cascade_live`, db 1). The registry is a file under
+`data/feast/{sim,live}/`.
+
+```bash
+make feast-apply                              # register entities, views and the what-if service (needs up-core)
+make feast-materialize AS_OF=2026-07-15T14:00Z   # statistics, and backfilled airport state, as of that instant
+uv run cascade feast show --airports SFO,ORD     # the latest online airport state
+```
+
+`materialize` always takes an explicit instant, never wall-clock time, so a sim of July 2026 sees
+July's statistics. During a replay the processor pushes `airport_state` every
+`feast.push_interval_min` simulated minutes. The same Feast CLI also works:
+`uv run feast -c feature_repo -f feature_repo/feature_store.sim.yaml feature-views list`.
 
 ## Configuration
 

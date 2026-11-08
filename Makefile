@@ -23,13 +23,15 @@ VERSION ?=
 START ?=
 END ?=
 SPEED ?= 300
+AS_OF ?=
 
 # A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
 not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see the task list)" >&2; exit 1
 
 .PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
-	data-sample data-full data-report events features features-full dataset stats train tune evaluate ablations \
+	data-sample data-full data-report events features features-full dataset stats feast-apply feast-materialize \
+	train tune evaluate ablations \
 	initial-gate model-card promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
 	report-assets dvc-repro dvc-push clean-reports
 
@@ -156,6 +158,16 @@ dataset: ## Build the train, valid and test splits from the snapshots (dvc stage
 
 stats: ## Compute the monthly statistics for the whole window (dvc stage stats)
 	$(UV_RUN) dvc repro stats
+
+# The registry is a file under data/feast/, read by the containers through a read-only mount; Redis
+# must be up (make up-core). Safe to repeat.
+feast-apply: ## Register the Feast sim project (entities, views, what-if service); needs up-core
+	$(UV_RUN) cascade feast apply
+
+feast-materialize: feast-apply ## Load Feast online stats (and backfilled airport state) as of AS_OF=2026-07-15T06:00Z
+	@test -n "$(AS_OF)" || { echo "make feast-materialize: set AS_OF, e.g. AS_OF=2026-07-15T06:00Z" >&2; exit 1; }
+	$(UV_RUN) cascade feast export-stats
+	$(UV_RUN) cascade feast materialize --as-of "$(AS_OF)"
 
 train: ## Train M1 (tuning per training.tuning.enabled), evaluate it, register a challenger (needs up-core)
 	$(UV_RUN) cascade train model

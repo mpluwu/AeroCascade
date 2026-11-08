@@ -20,6 +20,13 @@ how a delay is seen travelling down the rotation. A change of a station's flight
 the flights about to leave it (``event:metar_fltcat``). A flight's pending triggers are dropped once
 its departure or cancellation is applied, so it is never scored after it left.
 
+**Airport states.** An engine built with ``airport_states=True`` also records every airport's
+unprefixed weather and congestion (``cascade.features.airport_state``) at fixed UTC boundaries every
+``feast.push_interval_min`` minutes. They follow the snapshot rule exactly: a boundary b is computed
+after every group with time <= b is applied and before any later one, and callers collect them with
+``drain_airport_states``. The processor pushes them to Feast; the backfill writes them to Parquet,
+the Feast batch source of the same view.
+
 **Memory.** State older than any future snapshot can read is dropped as time advances, which keeps a
 month-long run small and never changes a feature (see ``_evict``).
 """
@@ -37,6 +44,8 @@ from typing import Any
 from cascade.common.config import Settings
 from cascade.common.timeutils import parse_utc
 from cascade.events.schemas import EventEnvelope, EventType
+from cascade.features.airport_state import AirportState, first_boundary_at_or_after
+from cascade.features.airport_state import airport_state as compute_airport_state
 from cascade.features.assemble import FeatureContext, FeatureValue, assemble_feature_vector
 from cascade.features.congestion import WINDOW_120, AirportTraffic, Arrival, Departure
 from cascade.features.schema import FEATURE_SCHEMA_VERSION
@@ -77,6 +86,7 @@ class EngineConfig:
     hubs: frozenset[str]
     metar_retrigger: bool
     min_turn_default_min: float
+    airport_state_every: timedelta
 
     @classmethod
     def from_settings(cls, settings: Settings) -> EngineConfig:
@@ -94,6 +104,7 @@ class EngineConfig:
             hubs=frozenset(settings.scope.hubs),
             metar_retrigger=settings.prediction.metar_retrigger == "fltcat_change",
             min_turn_default_min=float(settings.rotation.min_turn_default_min),
+            airport_state_every=timedelta(minutes=settings.feast.push_interval_min),
         )
 
 
@@ -167,6 +178,7 @@ class FeatureEngine:
     stats: StatsProvider
     suppress_before: datetime | None = None
     sim_run_id: str | None = None
+    airport_states: bool = False
     counters: EngineCounters = field(default_factory=EngineCounters)
     _legs: dict[str, Leg] = field(default_factory=dict)
     _tails: dict[str, list[Leg]] = field(default_factory=dict)
@@ -180,6 +192,8 @@ class FeatureEngine:
     _group: list[EventEnvelope] = field(default_factory=list)
     _clock: datetime | None = None
     _last_evicted: datetime | None = None
+    _next_state: datetime | None = None
+    _states: list[AirportState] = field(default_factory=list)
 
     @classmethod
     def from_settings(
@@ -189,6 +203,7 @@ class FeatureEngine:
         stats: StatsProvider | None = None,
         suppress_before: datetime | None = None,
         sim_run_id: str | None = None,
+        airport_states: bool = False,
     ) -> FeatureEngine:
         """Build an engine from the config; v0 statistics are the documented fallbacks."""
         config = EngineConfig.from_settings(settings)
@@ -197,6 +212,7 @@ class FeatureEngine:
             stats=stats or TableStats(config.min_turn_default_min),
             suppress_before=suppress_before,
             sim_run_id=sim_run_id,
+            airport_states=airport_states,
         )
 
     # --- Feeding ---------------------------------------------------------------------------------
@@ -240,6 +256,23 @@ class FeatureEngine:
         """Return a leg the engine knows, for workers that need its schedule."""
         return self._legs.get(flight_id)
 
+    def airport_state(self, airport: str, as_of: datetime) -> AirportState:
+        """Return one airport's unprefixed weather and congestion as of ``as_of``."""
+        return compute_airport_state(
+            airport,
+            as_of,
+            self._stations.get(airport),
+            self._traffic.get(airport),
+            metar_max_age=self.config.metar_max_age,
+            weather_lookback=self.config.weather_lookback,
+            overdue_lookback=self.config.overdue_lookback,
+        )
+
+    def drain_airport_states(self) -> list[AirportState]:
+        """Return the airport states recorded since the last call, in time then airport order."""
+        states, self._states = self._states, []
+        return states
+
     # --- Groups ----------------------------------------------------------------------------------
 
     def _close_group(self) -> list[Snapshot]:
@@ -251,10 +284,12 @@ class FeatureEngine:
 
     def _process(self, moment: datetime, group: list[EventEnvelope]) -> list[Snapshot]:
         snapshots = self._fire_before(moment)
+        self._record_states(moment, inclusive=False)
         event_triggers: set[tuple[str, str]] = set()
         for event in sorted(group, key=EventEnvelope.sort_key):
             self._apply(event, moment, event_triggers)
         snapshots.extend(self._fire_at(moment, event_triggers))
+        self._record_states(moment, inclusive=True)
         self._clock = moment
         if self._last_evicted is None or moment - self._last_evicted >= _EVICT_EVERY:
             self._evict(moment)
@@ -280,6 +315,26 @@ class FeatureEngine:
             if snapshot is not None:
                 snapshots.append(snapshot)
         return snapshots
+
+    def _record_states(self, moment: datetime, *, inclusive: bool) -> None:
+        """Record airport states at the boundaries before ``moment`` (or at it, once applied).
+
+        Like ``_fire_before`` and ``_fire_at``: before the group at ``moment`` is applied the state
+        holds exactly what was known at any boundary before ``moment``; after it, what was known at
+        ``moment`` itself. Boundaries before ``suppress_before`` (a replay's warm-up) are skipped.
+        """
+        if not self.airport_states:
+            return
+        interval = self.config.airport_state_every
+        if self._next_state is None:
+            self._next_state = first_boundary_at_or_after(moment, interval)
+        while self._next_state < moment or (inclusive and self._next_state == moment):
+            when = self._next_state
+            self._next_state = when + interval
+            if self.suppress_before is not None and when < self.suppress_before:
+                continue
+            for airport in sorted(self._stations.keys() | self._traffic.keys()):
+                self._states.append(self.airport_state(airport, when))
 
     # --- Applying events -------------------------------------------------------------------------
 
