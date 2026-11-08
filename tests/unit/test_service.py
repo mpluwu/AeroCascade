@@ -427,3 +427,21 @@ def test_what_if_without_any_sim_state_is_422(shadow_scorer: Any) -> None:
                 sched_block_min=250,
             )
         )
+
+
+def test_airport_state_returns_the_latest_feast_state_per_airport(shadow_scorer: Any) -> None:
+    from cascade.serving.what_if import AirportSnapshot
+
+    when = datetime(2026, 7, 15, 23, 15, tzinfo=UTC)
+
+    class Source:
+        def states(self, airports: Any) -> dict[str, AirportSnapshot]:
+            return {
+                a: AirportSnapshot(when if a == "SFO" else None, {"vis_sm": 0.5}) for a in airports
+            }
+
+    shadow_scorer._what_if_sources["sim"] = Source()
+    answer = shadow_scorer.airport_state(["sfo", " ORD ", ""])
+    assert [(a.airport, a.as_of) for a in answer] == [("SFO", when), ("ORD", None)]
+    with pytest.raises(UnprocessableEntity):
+        shadow_scorer.airport_state(["SFO"], mode="tomorrow")

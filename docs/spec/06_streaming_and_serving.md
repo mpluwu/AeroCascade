@@ -65,6 +65,9 @@ class CascadeScorer:
     def what_if(self, request: WhatIfRequest) -> WhatIfResponse: ...
 
     @bentoml.api
+    def airport_state(self, airports: list[str], mode: str = "sim") -> list[AirportStateOut]: ...
+
+    @bentoml.api
     def model_info(self) -> ModelInfo: ...
 ```
 BentoML provides `/healthz`, `/livez`, `/readyz` and `/metrics`.

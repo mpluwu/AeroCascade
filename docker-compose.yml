@@ -357,12 +357,20 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "cascade.dashboard", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
     ports: ["127.0.0.1:8501:8501"]
+    # Airport names, positions and time zones for the map and local times; read-only.
+    volumes:
+      - ./data/reference:/app/data/reference:ro
     environment:
       # The dashboard only reads, so it logs in as the read-only role (chapter 08 section 11).
       CASCADE__POSTGRES__HOST: postgres
       CASCADE__POSTGRES__PORT: "5432"
       POSTGRES_READONLY_USER: ${POSTGRES_READONLY_USER:?run make env}
       POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?run make env}
+      # Airport state, explanations and what-if come from BentoML (it holds the Feast client);
+      # the health page probes the workers. Links in the page stay on localhost for the browser.
+      CASCADE__SCORER__BENTO_URL: http://bento:3000
+      CASCADE__DASHBOARD__PROCESSOR_URL: http://processor:8001
+      CASCADE__DASHBOARD__SCORER_URL: http://scorer:8002
     depends_on:
       postgres:
         condition: service_healthy

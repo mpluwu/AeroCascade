@@ -401,6 +401,11 @@ class DashboardSettings(_Section):
     ranking_alpha: float
     ranking_beta: float
     alert_budget_share: float
+    explain_max_rows: int = Field(ge=0)
+    network_window_hours: int = Field(gt=0)
+    processor_url: str
+    scorer_url: str
+    links: ReadOnlyMapping[str, str]
 
 
 class HttpSettings(_Section):
@@ -759,7 +764,13 @@ class Settings(BaseSettings):
                     "max_buffered_batches",
                     "pause_probe_s",
                 },
-                "dashboard": {"refresh_seconds"},
+                "dashboard": {
+                    "refresh_seconds",
+                    "explain_max_rows",
+                    "processor_url",
+                    "scorer_url",
+                    "links",
+                },
                 "http": True,
                 "live": True,
                 "postgres": True,

@@ -103,7 +103,7 @@ ended, rebuilds from the run's start offset and publishes only what it had not c
 | BentoML | `http://localhost:3000` | `POST /score`, `/explain`, `/what_if`, `/model_info`; `/readyz`, `/metrics`; follows the MLflow aliases every 60 s |
 | Processor | `http://localhost:8001/metrics`, `/healthz` | Prometheus format; healthz from the loop's heartbeat |
 | Scorer | `http://localhost:8002/metrics`, `/healthz` | Prometheus format; pauses instead of dropping when BentoML or Postgres is away |
-| OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
+| OCC dashboard | `http://localhost:8501` | network map, at-risk flights with factors, rotation chain, model and data health, what-if; reads Postgres as the read-only user and Feast through BentoML |
 
 ### Full window (Phase 2 and later)
 

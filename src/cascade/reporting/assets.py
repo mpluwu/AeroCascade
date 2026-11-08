@@ -27,16 +27,15 @@ from cascade.common.config import Settings
 from cascade.common.fileio import atomic_write
 from cascade.normalize.flights import processed_path
 from cascade.normalize.metar import processed_path as metar_path
-
-SURFACE = "#fcfcfb"
-TEXT = "#0b0b0b"
-TEXT_SECONDARY = "#52514e"
-GRID = "#e4e3df"
-SERIES_BLUE = "#2a78d6"
-# Ordinal blue steps 250, 400, 550, 700 of the reference ramp: the lightest still clears 2:1 on the
-# surface (2.06:1), and darker means worse flying weather.
-FLTCAT_COLORS = ("#86b6ef", "#3987e5", "#1c5cab", "#0d366b")
-FLTCAT_NAMES = ("VFR", "MVFR", "IFR", "LIFR")
+from cascade.reporting.palette import (
+    FLTCAT_COLORS,
+    FLTCAT_NAMES,
+    GRID,
+    SERIES_BLUE,
+    SURFACE,
+    TEXT,
+    TEXT_SECONDARY,
+)
 
 
 @dataclass(frozen=True)

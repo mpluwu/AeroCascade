@@ -42,6 +42,7 @@ from cascade.common.timeutils import utc_now
 from cascade.features.labels import label
 from cascade.serving.model_manager import LoadedModel, ModelManager, ModelNotLoadedError
 from cascade.serving.schemas import (
+    AirportStateOut,
     Contribution,
     Explanation,
     LoadedModelInfo,
@@ -276,6 +277,29 @@ class CascadeScorer:
             },
             partial_features=built.partial_features,
         )
+
+    @bentoml.api
+    def airport_state(self, airports: list[str], mode: str = "sim") -> list[AirportStateOut]:
+        """Return the latest Feast state of each airport (the dashboard reads Feast through here).
+
+        One Feast client in the platform: the dashboard image stays without Feast and its
+        dependencies (about 120 MB), and reads what the processor pushed.
+        """
+        from cascade.serving.what_if import FeastWhatIfSource
+
+        if mode not in ("sim", "live"):
+            raise UnprocessableEntity("mode is sim or live")
+        codes = [code.strip().upper() for code in airports if code.strip()][:500]
+        source = self._what_if_sources.setdefault(mode, FeastWhatIfSource(get_settings(), mode))
+        try:
+            states = source.states(codes)
+        except Exception as error:
+            log.error("serving.airport_state_failed", error=str(error)[:500])
+            raise ServiceUnavailable(f"airport state unavailable: {error}") from error
+        return [
+            AirportStateOut(airport=code, as_of=state.as_of, values=dict(state.values))
+            for code, state in states.items()
+        ]
 
     @bentoml.api
     def model_info(self) -> ModelInfo:

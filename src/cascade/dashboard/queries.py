@@ -80,7 +80,8 @@ def latest_run(connection: Any) -> RunView | None:
 _LATEST_PREDICTIONS = """
 SELECT DISTINCT ON (p.flight_id)
        p.flight_id, f.origin, f.dest, f.tail_number, f.sched_dep_utc, p.snapshot_time,
-       p.horizon_min, p.trigger, p.p_del15, p.delay_q50_min, p.delay_q90_min, p.model_version
+       p.horizon_min, p.trigger, p.p_del15, p.delay_q50_min, p.delay_q90_min, p.model_version,
+       p.feature_schema_version, p.features
 FROM cascade.predictions p
 JOIN cascade.flights f ON f.sim_run_id = p.sim_run_id AND f.flight_id = p.flight_id
 LEFT JOIN cascade.labels l ON l.sim_run_id = p.sim_run_id AND l.flight_id = p.flight_id
@@ -115,6 +116,8 @@ def at_risk(connection: Any, run: RunView, alpha: float, beta: float) -> pd.Data
         "delay_q50_min",
         "delay_q90_min",
         "model_version",
+        "feature_schema_version",
+        "features",
     ]
     frame = pd.DataFrame(rows, columns=columns)
     return rank(frame, alpha, beta)
@@ -129,3 +132,195 @@ def rank(frame: pd.DataFrame, alpha: float, beta: float) -> pd.DataFrame:
     return ranked.sort_values(
         ["risk", "sched_dep_utc", "flight_id"], ascending=[False, True, True], kind="mergesort"
     ).reset_index(drop=True)
+
+
+# --- Network, rotation and health pages (T4.7) ---------------------------------------------------
+
+
+def departures_by_airport(connection: Any, run: RunView, hours: int) -> pd.DataFrame:
+    """Scheduled departures per origin in the next ``hours`` simulated hours, known by now.
+
+    Only flights whose schedule the run has delivered count (``cascade.flights`` is filled by the
+    label sink as ``FLIGHT_SCHEDULED`` events arrive); known cancellations are left out.
+    """
+    rows = connection.execute(
+        """SELECT f.origin, count(*)
+             FROM cascade.flights f
+             LEFT JOIN cascade.labels l ON l.sim_run_id = f.sim_run_id AND l.flight_id = f.flight_id
+            WHERE f.sim_run_id = %(run)s AND f.sched_dep_utc > %(now)s
+              AND f.sched_dep_utc <= %(until)s
+              AND NOT (coalesce(l.cancelled, false) AND l.label_available_at <= %(now)s)
+            GROUP BY f.origin""",
+        {"run": run.sim_run_id, "now": run.sim_now, "until": run.sim_now + timedelta(hours=hours)},
+    ).fetchall()
+    return pd.DataFrame(rows, columns=["airport", "departures"])
+
+
+def score_history(connection: Any, run: RunView, flight_ids: list[str]) -> pd.DataFrame:
+    """Every champion score of the flights up to the sim clock, oldest first."""
+    if not flight_ids:
+        return pd.DataFrame(columns=["flight_id", "snapshot_time", "p_del15", "trigger"])
+    rows = connection.execute(
+        """SELECT flight_id, snapshot_time, p_del15, trigger
+             FROM cascade.predictions
+            WHERE sim_run_id = %(run)s AND NOT is_shadow AND flight_id = ANY(%(ids)s)
+              AND snapshot_time <= %(now)s
+            ORDER BY flight_id, snapshot_time, created_at""",
+        {"run": run.sim_run_id, "ids": flight_ids, "now": run.sim_now},
+    ).fetchall()
+    return pd.DataFrame(rows, columns=["flight_id", "snapshot_time", "p_del15", "trigger"])
+
+
+def tails_in_window(connection: Any, run: RunView) -> list[str]:
+    """Tails with a departure in the next 4 simulated hours, for the rotation page's picker."""
+    rows = connection.execute(
+        """SELECT DISTINCT tail_number FROM cascade.flights
+            WHERE sim_run_id = %(run)s AND tail_number IS NOT NULL AND tail_number <> ''
+              AND sched_dep_utc > %(now)s AND sched_dep_utc <= %(until)s
+            ORDER BY tail_number""",
+        {"run": run.sim_run_id, "now": run.sim_now, "until": run.sim_now + LOOKAHEAD},
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+ROTATION_WINDOW = timedelta(hours=12)
+
+
+def tail_legs(connection: Any, run: RunView, tail: str) -> pd.DataFrame:
+    """The tail's legs within 12 simulated hours of now, with what is known about each at now.
+
+    Actual times come from labels only once their ``label_available_at`` is reached, and the
+    latest score is the latest one made by now, so the page never shows the future.
+    """
+    rows = connection.execute(
+        """SELECT f.flight_id, f.origin, f.dest, f.sched_dep_utc, f.sched_arr_utc,
+                  CASE WHEN l.label_available_at <= %(now)s THEN l.act_out_utc END,
+                  CASE WHEN l.label_available_at <= %(now)s THEN l.dep_delay_minutes END,
+                  CASE WHEN l.label_available_at <= %(now)s THEN l.cancelled END,
+                  p.p_del15, p.delay_q50_min, p.delay_q90_min, p.trigger, p.snapshot_time,
+                  p.features
+             FROM cascade.flights f
+             LEFT JOIN cascade.labels l ON l.sim_run_id = f.sim_run_id AND l.flight_id = f.flight_id
+             LEFT JOIN LATERAL (
+                   SELECT p_del15, delay_q50_min, delay_q90_min, trigger, snapshot_time, features
+                     FROM cascade.predictions
+                    WHERE sim_run_id = f.sim_run_id AND flight_id = f.flight_id AND NOT is_shadow
+                      AND snapshot_time <= %(now)s
+                    ORDER BY snapshot_time DESC, created_at DESC LIMIT 1) p ON true
+            WHERE f.sim_run_id = %(run)s AND f.tail_number = %(tail)s
+              AND f.sched_dep_utc >= %(from)s AND f.sched_dep_utc <= %(until)s
+            ORDER BY f.sched_dep_utc""",
+        {
+            "run": run.sim_run_id,
+            "tail": tail,
+            "now": run.sim_now,
+            "from": run.sim_now - ROTATION_WINDOW,
+            "until": run.sim_now + ROTATION_WINDOW,
+        },
+    ).fetchall()
+    columns = [
+        "flight_id", "origin", "dest", "sched_dep_utc", "sched_arr_utc", "act_out_utc",
+        "dep_delay_minutes", "cancelled", "p_del15", "delay_q50_min", "delay_q90_min", "trigger",
+        "snapshot_time", "features",
+    ]  # fmt: skip
+    return pd.DataFrame(rows, columns=columns)
+
+
+HEALTH_WINDOW = timedelta(hours=1)
+
+
+def health_counts(connection: Any, run: RunView, metar_max_age_min: float) -> dict[str, Any]:
+    """Stream and data-quality counts of the last simulated hour, from the stored predictions.
+
+    Stale METAR is ``o_metar_age_min`` missing or above ``features.metar_max_age_min``, the
+    definition of 07 §4; the monitor job (T5.2) computes it per window, this is the live view.
+    """
+    row = connection.execute(
+        """SELECT count(*) FILTER (WHERE NOT is_shadow),
+                  count(*) FILTER (WHERE is_shadow),
+                  count(DISTINCT flight_id),
+                  count(*) FILTER (WHERE NOT is_shadow AND (features->>'o_metar_age_min' IS NULL
+                         OR (features->>'o_metar_age_min')::float > %(age)s)),
+                  avg(p_del15) FILTER (WHERE NOT is_shadow),
+                  max(created_at)
+             FROM cascade.predictions
+            WHERE sim_run_id = %(run)s AND snapshot_time > %(from)s AND snapshot_time <= %(now)s""",
+        {
+            "run": run.sim_run_id,
+            "from": run.sim_now - HEALTH_WINDOW,
+            "now": run.sim_now,
+            "age": metar_max_age_min,
+        },
+    ).fetchone()
+    labels = connection.execute(
+        """SELECT count(*) FILTER (WHERE label_available_at <= %(now)s),
+                  avg(CASE WHEN del15 THEN 1.0 ELSE 0.0 END)
+                      FILTER (WHERE label_available_at <= %(now)s AND NOT cancelled)
+             FROM cascade.labels WHERE sim_run_id = %(run)s""",
+        {"run": run.sim_run_id, "now": run.sim_now},
+    ).fetchone()
+    champion, shadow, flights, stale, mean_p, last_write = row or (0, 0, 0, 0, None, None)
+    return {
+        "predictions_last_hour": int(champion or 0),
+        "shadow_last_hour": int(shadow or 0),
+        "flights_last_hour": int(flights or 0),
+        "stale_metar_share": (stale or 0) / champion if champion else None,
+        "mean_p_del15": None if mean_p is None else float(mean_p),
+        "last_prediction_written": last_write,
+        "labels_known": int((labels or (0, None))[0] or 0),
+        "label_base_rate": None if not labels or labels[1] is None else float(labels[1]),
+    }
+
+
+def monitoring_metrics(connection: Any, run: RunView) -> pd.DataFrame:
+    """The latest window's metrics written by the monitor job (T5.2); empty until it runs."""
+    rows = connection.execute(
+        """SELECT window_start, window_end, metric, slice, model_version, model_alias, value
+             FROM cascade.monitoring_metrics
+            WHERE sim_run_id = %(run)s
+              AND window_end = (SELECT max(window_end) FROM cascade.monitoring_metrics
+                                 WHERE sim_run_id = %(run)s)
+            ORDER BY metric, slice, model_alias""",
+        {"run": run.sim_run_id},
+    ).fetchall()
+    columns = [
+        "window_start",
+        "window_end",
+        "metric",
+        "slice",
+        "model_version",
+        "model_alias",
+        "value",
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def latest_drift(connection: Any, run: RunView) -> dict[str, Any] | None:
+    """The latest drift report of the run, if the monitor job has written one."""
+    row = connection.execute(
+        """SELECT window_end, model_version, share_drifted, drifted_features
+             FROM cascade.drift_reports WHERE sim_run_id = %(run)s
+            ORDER BY window_end DESC, computed_at DESC LIMIT 1""",
+        {"run": run.sim_run_id},
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "window_end": row[0],
+        "model_version": row[1],
+        "share_drifted": row[2],
+        "features": row[3],
+    }
+
+
+def open_alerts(connection: Any, limit: int = 20) -> pd.DataFrame:
+    """Alerts nobody has acknowledged, newest first."""
+    rows = connection.execute(
+        """SELECT created_at, severity, rule, sim_run_id, message, action
+             FROM cascade.alerts WHERE NOT acknowledged
+            ORDER BY created_at DESC LIMIT %(limit)s""",
+        {"limit": limit},
+    ).fetchall()
+    return pd.DataFrame(
+        rows, columns=["created_at", "severity", "rule", "sim_run_id", "message", "action"]
+    )

@@ -254,7 +254,7 @@ def write_chart(results: list[ScenarioResult], directory: Path) -> list[Path]:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from cascade.reporting.assets import GRID, SURFACE, TEXT, TEXT_SECONDARY
+    from cascade.reporting.palette import GRID, SURFACE, TEXT, TEXT_SECONDARY
 
     # Ordinal steps of the reference blue ramp (250, 400, 700): darker is the slower tail.
     colours = {"p50": "#86b6ef", "p90": "#3987e5", "p99": "#0d366b"}

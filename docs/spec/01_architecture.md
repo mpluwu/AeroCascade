@@ -316,6 +316,15 @@ dashboard:
   ranking_alpha: 1.0
   ranking_beta: 0.5
   alert_budget_share: 0.10
+  explain_max_rows: 10         # /explain calls per view: the alert-budget rows, at most this many
+  network_window_hours: 2      # map: marker size is scheduled departures in this many sim hours
+  processor_url: http://localhost:8001   # health probes from the dashboard's side (containers override)
+  scorer_url: http://localhost:8002
+  links:                       # opened by the browser, so always the host's addresses
+    grafana: http://localhost:3001
+    mlflow: http://localhost:5000
+    airflow: http://localhost:8080
+    kafka_ui: http://localhost:8085
 
 http:
   user_agent: "cascade-mlops-course-project/0.1"   # add the repo URL once a public repo exists

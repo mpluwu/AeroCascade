@@ -141,3 +141,11 @@ class WhatIfResponse(BaseModel):
     horizon_min: int
     features_used: dict[str, FeatureValue]
     partial_features: list[str]
+
+
+class AirportStateOut(BaseModel):
+    """One airport's latest state from Feast, for the dashboard's network page."""
+
+    airport: str
+    as_of: datetime | None
+    values: dict[str, float | None]
