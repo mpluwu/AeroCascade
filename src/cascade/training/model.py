@@ -45,6 +45,7 @@ from sklearn.metrics import average_precision_score
 from cascade.common.config import Settings
 from cascade.common.logs import get_logger
 from cascade.features.schema import CATEGORICAL_FEATURES, FEATURE_NAMES, schema_hash
+from cascade.monitoring.calibration import calibrate, log_calibration
 from cascade.training.bundle import (
     CascadeModel,
     ModelParts,
@@ -641,6 +642,10 @@ def train_model(
         )
         mlflow.log_metrics({k: v for k, v in metrics.items() if math.isfinite(v)})
         mlflow.log_artifacts(str(directory), artifact_path="eval")
+        calibration_frame = test[
+            list(dict.fromkeys(["snapshot_time", "y_del15", *settings.monitoring.drift_features]))
+        ].copy()
+        calibration_frame["p_del15"] = scorers[0].scores["test"]
         example = _signature_frame(valid.head(5))
         signature = infer_signature(example, scored["valid"].head(5))
         with tempfile.TemporaryDirectory() as scratch:
@@ -674,6 +679,15 @@ def train_model(
             name, model_version, "trained_on_end_month", str(settings.splits.train[1])[:7]
         )
         client.set_registered_model_alias(name, settings.registry.challenger_alias, model_version)
+        # The monitor's alert calibration on the test days (cascade.monitoring.calibration).
+        calibration, days = calibrate(
+            calibration_frame,
+            reference,
+            settings,
+            model_version=model_version,
+            source=f"test split {settings.splits.test[0]}..{settings.splits.test[1]}",
+        )
+        log_calibration(settings, run_id, calibration, days)
     log.info(
         "train.m1_done",
         run_id=run_id,

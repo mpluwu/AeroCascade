@@ -63,12 +63,14 @@ train = [
 ]
 monitor = [
     "boto3>=1.34,<2",
+    "confluent-kafka>=2,<3", # reads dlq.v1 for the dead-letter counts
     "evidently>=0.7,<0.8",
     "fastapi>=0.110,<1",
     "mlflow>=3,<4",
     "pandas>=2,<3",
     "prometheus-client>=0.20,<1",
     "pyarrow>=21,<27",
+    "scikit-learn>=1.5,<2", # the shared metrics of cascade.training.metrics
     "uvicorn>=0.30,<1",
 ]
 dashboard = [

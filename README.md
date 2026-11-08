@@ -106,6 +106,24 @@ ended, rebuilds from the run's start offset and publishes only what it had not c
 | Scorer | `http://localhost:8002/metrics`, `/healthz` | Prometheus format; pauses instead of dropping when BentoML or Postgres is away |
 | OCC dashboard | `http://localhost:8501` | network map, at-risk flights with factors, rotation chain, model and data health, what-if; reads Postgres as the read-only user and Feast through BentoML |
 
+### Monitoring (monitor service)
+
+The `monitor` service (stream profile, `http://localhost:8003`) runs a pass every
+`monitoring.run_interval_s` (30 s): data quality on 6-hour windows, drift and delayed-label
+performance on operating days from 08:00 UTC that the run replays in full. Results go to
+`cascade.monitoring_metrics` and `cascade.drift_reports`, Evidently's HTML to
+`s3://reports/drift/{sim_run_id}/`. `/status` shows what the last pass did per run.
+
+```bash
+make monitor                                        # one pass over active runs, from the host
+uv run cascade monitor run --sim-run-id sim-...     # one run; --force recomputes written windows
+uv run cascade monitor calibrate --version 4        # a model's alert calibration (new models get it when trained)
+```
+
+A performance day needs its labels, which come with each flight's gate-out: replay at least to
+12:00 UTC of the next day (`window end + 240 min`, plus late departures) to see one. The alert
+rules compare a day with the champion's own test days (`docs/spec/07` §4-5).
+
 ### Metrics, boards and alerts (observe profile)
 
 ```bash

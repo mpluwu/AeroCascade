@@ -479,12 +479,14 @@ ingest = [
 ]
 monitor = [
     { name = "boto3" },
+    { name = "confluent-kafka" },
     { name = "evidently" },
     { name = "fastapi" },
     { name = "mlflow" },
     { name = "pandas" },
     { name = "prometheus-client" },
     { name = "pyarrow" },
+    { name = "scikit-learn" },
     { name = "uvicorn" },
 ]
 serve = [
@@ -524,6 +526,7 @@ requires-dist = [
     { name = "bentoml", marker = "extra == 'serve'", specifier = ">=1.4,<2" },
     { name = "boto3", marker = "extra == 'monitor'", specifier = ">=1.34,<2" },
     { name = "boto3", marker = "extra == 'train'", specifier = ">=1.34,<2" },
+    { name = "confluent-kafka", marker = "extra == 'monitor'", specifier = ">=2,<3" },
     { name = "confluent-kafka", marker = "extra == 'stream'", specifier = ">=2,<3" },
     { name = "defusedxml", marker = "extra == 'ingest'", specifier = ">=0.7,<1" },
     { name = "duckdb", marker = "extra == 'ingest'", specifier = ">=1,<2" },
@@ -571,6 +574,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'serve'", specifier = ">=5,<8" },
     { name = "redis", marker = "extra == 'stream'", specifier = ">=5,<8" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8,<1" },
+    { name = "scikit-learn", marker = "extra == 'monitor'", specifier = ">=1.5,<2" },
     { name = "scikit-learn", marker = "extra == 'serve'", specifier = ">=1.5,<2" },
     { name = "scikit-learn", marker = "extra == 'train'", specifier = ">=1.5,<2" },
     { name = "streamlit", marker = "extra == 'dashboard'", specifier = ">=1,<2" },

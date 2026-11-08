@@ -607,9 +607,9 @@ def page_health() -> None:
             "gate-out, so recent windows are incomplete. Stale METAR: origin report missing or "
             f"older than {settings.features.metar_max_age_min} min."
         )
-        st.subheader("Model quality, latest monitoring window")
+        st.subheader("Model quality, latest window of each metric")
         if metrics.empty:
-            st.info("No monitoring window yet: the monitor job writes them (`make monitor`, T5.2).")
+            st.info("No monitoring window yet: the monitor service writes them as windows close.")
         else:
             st.dataframe(metrics, hide_index=True, width="stretch")
         if drift is not None:

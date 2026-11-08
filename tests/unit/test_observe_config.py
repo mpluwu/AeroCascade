@@ -142,6 +142,7 @@ def test_scrape_targets_are_the_compose_services_on_their_configured_ports() -> 
         "bento": ["bento:3000"],
         "processor": [f"processor:{settings.stream.processor_metrics_port}"],
         "scorer": [f"scorer:{settings.stream.scorer_metrics_port}"],
+        "monitor": [f"monitor:{settings.monitoring.service_port}"],
         "kafka-exporter": ["kafka-exporter:9308"],
         "alertmanager": ["alertmanager:9093"],
     }
@@ -169,8 +170,10 @@ def test_every_alert_goes_to_the_monitor_webhook() -> None:
     assert "routes" not in config["route"]
     [receiver] = config["receivers"]
     [webhook] = receiver["webhook_configs"]
-    # The monitor service, port 8003, in the stream profile (chapter 01 section 7, 07 section 5).
-    assert webhook["url"] == "http://monitor:8003/alertmanager"
+    # The monitor service in the stream profile (chapter 01 section 7, 07 section 5).
+    port = load_settings().monitoring.service_port
+    assert webhook["url"] == f"http://monitor:{port}/alertmanager"
+    assert services()["monitor"]["ports"] == [f"127.0.0.1:{port}:{port}"]
     assert webhook["send_resolved"] is True
 
 

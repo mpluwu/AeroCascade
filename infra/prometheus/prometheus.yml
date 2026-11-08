@@ -37,6 +37,11 @@ scrape_configs:
     static_configs:
       - targets: ["scorer:8002"]
 
+  # Monitor passes and windows written (the window metrics themselves are in Postgres).
+  - job_name: monitor
+    static_configs:
+      - targets: ["monitor:8003"]
+
   # kafka_consumergroup_lag and friends; only the cascade-* consumer groups (see docker-compose.yml).
   - job_name: kafka-exporter
     static_configs:

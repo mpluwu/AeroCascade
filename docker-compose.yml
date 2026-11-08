@@ -346,6 +346,50 @@ services:
       start_period: 20s
     networks: [cascade]
 
+  monitor:
+    profiles: [stream]
+    image: cascade-app:monitor
+    build:
+      context: .
+      dockerfile: infra/docker/app.Dockerfile
+      args:
+        EXTRAS: monitor
+    restart: unless-stopped
+    command: ["cascade", "monitor", "serve"]
+    # /healthz, /metrics and, from T5.3, the Alertmanager webhook.
+    ports: ["127.0.0.1:8003:8003"]
+    environment:
+      CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      # Reference samples come through the MLflow server, which proxies MinIO.
+      CASCADE__MLFLOW__TRACKING_URI: http://mlflow:5000
+      # Evidently's HTML reports go to the reports bucket; MinIO's own credentials, as for mlflow.
+      CASCADE__S3__ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?run make env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?run make env}
+      # The monitor writes monitoring_metrics, drift_reports and alerts, so it is the owner role.
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/healthz', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks: [cascade]
+
   dashboard:
     profiles: [stream]
     image: cascade-app:dashboard

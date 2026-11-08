@@ -254,17 +254,24 @@ promotion:
   min_shadow_labels: 5000
   initial_min_gain_vs_baseline: 0.01
 
-monitoring:
-  window_hours: 6
-  report_window_hours: 24
+monitoring:                    # windows and rules decided 2026-11-08 (project notes)
+  window_hours: 6              # data-quality windows: stale METAR, missing features, dead letters
+  report_window_hours: 24      # drift and performance windows: one operating day
+  window_offset_hours: 8       # windows start at 08:00 UTC (01:00 PT, 04:00 ET), the overnight lull
   label_completeness: 0.95
   reference_rows: 50000
   current_sample_rows: 20000   # reservoir sample per window
   drift_features: [o_vis_sm, o_ceiling_ft, o_wind_kt, o_fltcat, d_fltcat, prop_delay_est_min,
                    o_dep_delay_mean_60m, o_overdue_deps_now, horizon_min]
+  drift_threshold_quantile: 0.95   # a feature drifts above this quantile of its daily test distances
+  calibration_min_rows: 3000   # daily test windows with fewer labelled snapshots are not used
+  psi_bins: 10                 # quantile bins of the reference p_del15 for prediction PSI
+  run_interval_s: 30           # monitor service: wall seconds between passes
+  active_grace_hours: 2        # --all-active keeps watching a run this long after it ended
+  service_port: 8003           # monitor service: /healthz, /metrics, Alertmanager webhook
   alerts:
     drift_share_warn: 0.5
-    pr_auc_drop: 0.05
+    pr_auc_drop: 0.10          # below the PR-AUC expected for the window's base rate
     consecutive_windows: 2
     stale_metar_share: 0.2
     base_rate_shift_abs: 0.10

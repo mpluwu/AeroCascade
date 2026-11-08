@@ -14,7 +14,7 @@ COMPOSE_ALL := docker compose $(COMPOSE_ENV_FILE) --profile "*"
 CORE_LONG_RUNNING := kafka postgres redis minio mlflow
 CORE_INIT_JOBS := kafka-init minio-init
 COMPOSE_STREAM := docker compose --profile core --profile stream
-STREAM_LONG_RUNNING := bento processor scorer label-sink dashboard
+STREAM_LONG_RUNNING := bento processor scorer label-sink monitor dashboard
 COMPOSE_OBSERVE := docker compose --profile core --profile observe
 OBSERVE_LONG_RUNNING := prometheus alertmanager grafana kafka-exporter
 # Long enough for a first start, which also runs MLflow's database migrations.
@@ -210,8 +210,9 @@ parity: ## Compare a finished sim run's predictions with the batch backfill: mak
 replay-stop: ## Stop the running simulation; it ends with RUN_END(aborted)
 	$(UV_RUN) cascade replay stop
 
-monitor: ## Run one monitoring pass over active sim runs (T5.2)
-	$(call not_implemented,T5.2)
+# The monitor service (make up-stream) runs the same pass every monitoring.run_interval_s seconds.
+monitor: ## Run one monitoring pass over active sim runs: drift, data quality, delayed-label performance
+	$(UV_RUN) cascade monitor run --all-active
 
 # About 3.5 minutes: three scenarios of 10 s warm-up plus 60 s measured, open loop, against the running
 # bento. Results are written whatever they show; the target is p99 <= 150 ms for batches up to 64.

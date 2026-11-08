@@ -327,7 +327,7 @@ def test_health_shows_services_counts_and_what_is_not_there_yet(fake: dict[str, 
     assert shown["scorer"] == "❌ not answering"
     assert shown["Stale METAR share"] == "3.1%"
     assert shown["Champion scores"] == "812"
-    assert "monitor job" in app.info[0].value
+    assert "monitor service" in app.info[0].value
     assert {button.label for button in app.get("link_button")} >= {"Grafana", "Mlflow"}
 
 

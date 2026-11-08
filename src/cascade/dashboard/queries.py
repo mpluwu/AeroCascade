@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from cascade.common.timeutils import parse_utc, utc_now
+from cascade.stream.sim_runs import sim_clock
 
 Q90_SCALE_MIN = 120.0
 LOOKAHEAD = timedelta(hours=4)
@@ -32,28 +32,6 @@ class RunView:
     sim_end: datetime | None
     champion_version: str | None
     sim_now: datetime
-
-
-def sim_clock(
-    sim_start: datetime,
-    sim_end: datetime | None,
-    speed: float,
-    notes: dict[str, Any],
-    status: str,
-    now: datetime | None = None,
-) -> datetime:
-    """Return the simulated instant the replay has reached.
-
-    It is the replay's own formula, ``sim_start + (wall_now - wall_start) * speed``, from the wall
-    start the producer stored in ``notes``; a run that has ended stays at its end.
-    """
-    if "wall_start" not in notes:
-        return sim_start
-    if status in ("finished", "aborted") and "wall_end" in notes:
-        now = parse_utc(notes["wall_end"])
-    elapsed = (now or utc_now()) - parse_utc(notes["wall_start"])
-    moment = sim_start + elapsed * speed
-    return min(moment, sim_end) if sim_end is not None else moment
 
 
 def latest_run(connection: Any) -> RunView | None:
@@ -273,14 +251,18 @@ def health_counts(connection: Any, run: RunView, metar_max_age_min: float) -> di
 
 
 def monitoring_metrics(connection: Any, run: RunView) -> pd.DataFrame:
-    """The latest window's metrics written by the monitor job (T5.2); empty until it runs."""
+    """Each headline metric's latest value from the monitor job (T5.2); empty until it runs.
+
+    Data quality has 6-hour windows and performance and drift daily ones, so "the latest window"
+    would show only data quality; each metric's own latest window is taken instead. Per-feature
+    missing rates and slices other than the whole window and its time triggers stay on Grafana.
+    """
     rows = connection.execute(
-        """SELECT window_start, window_end, metric, slice, model_version, model_alias, value
+        """SELECT DISTINCT ON (metric, slice, model_alias)
+                  window_start, window_end, metric, slice, model_version, model_alias, value
              FROM cascade.monitoring_metrics
-            WHERE sim_run_id = %(run)s
-              AND window_end = (SELECT max(window_end) FROM cascade.monitoring_metrics
-                                 WHERE sim_run_id = %(run)s)
-            ORDER BY metric, slice, model_alias""",
+            WHERE sim_run_id = %(run)s AND slice IN ('all', 'trigger=time')
+            ORDER BY metric, slice, model_alias, window_end DESC, computed_at DESC""",
         {"run": run.sim_run_id},
     ).fetchall()
     columns = [

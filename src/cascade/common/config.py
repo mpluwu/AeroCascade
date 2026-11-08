@@ -52,6 +52,7 @@ from pydantic import (
     StringConstraints,
     WrapSerializer,
     field_validator,
+    model_validator,
 )
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
@@ -327,13 +328,34 @@ class AlertSettings(_Section):
 class MonitoringSettings(_Section):
     """Monitoring windows, drift inputs and alert thresholds."""
 
-    window_hours: int
-    report_window_hours: int
+    window_hours: int = Field(gt=0, le=24)
+    report_window_hours: int = Field(gt=0, le=24)
+    window_offset_hours: int = Field(ge=0, lt=24)
     label_completeness: float
     reference_rows: int
-    current_sample_rows: int
+    current_sample_rows: int = Field(gt=0)
     drift_features: tuple[str, ...]
+    drift_threshold_quantile: float = Field(gt=0, lt=1)
+    calibration_min_rows: int = Field(gt=0)
+    psi_bins: int = Field(gt=1)
+    run_interval_s: float = Field(gt=0)
+    active_grace_hours: float = Field(ge=0)
+    service_port: int
     alerts: AlertSettings
+
+    @field_validator("window_hours", "report_window_hours")
+    @classmethod
+    def _divides_a_day(cls, value: int) -> int:
+        if 24 % value:
+            raise ValueError(f"window lengths must divide 24 hours, got {value}")
+        return value
+
+    @model_validator(mode="after")
+    def _report_windows_are_unions_of_windows(self) -> MonitoringSettings:
+        # A daily window is then exactly four 6-hour windows, so the boards line them up.
+        if self.report_window_hours % self.window_hours:
+            raise ValueError("report_window_hours must be a multiple of window_hours")
+        return self
 
 
 class ReplaySettings(_Section):
@@ -781,6 +803,7 @@ class Settings(BaseSettings):
                 "health": True,
                 "stream": True,
                 "serving": True,
+                "monitoring": {"run_interval_s", "active_grace_hours", "service_port"},
             },
         )
 

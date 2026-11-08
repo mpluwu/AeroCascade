@@ -655,6 +655,77 @@ def stream_healthcheck() -> None:
         raise typer.Exit(code=1)
 
 
+_SIM_RUN_IDS = typer.Option(None, "--sim-run-id", help="A run to monitor; repeat for several.")
+
+
+@monitor_app.command("run")
+def monitor_run(
+    sim_run_id: list[str] | None = _SIM_RUN_IDS,
+    all_active: bool = typer.Option(
+        False, "--all-active", help="Every run not ended, or ended within the grace period."
+    ),
+    force: bool = typer.Option(False, "--force", help="Recompute windows already written."),
+) -> None:
+    """One monitoring pass: quality and drift of closed windows, performance of complete ones."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.monitoring.runtime import production_job
+
+    if bool(sim_run_id) == all_active:
+        raise typer.BadParameter("give --sim-run-id or --all-active, not both or neither")
+    configure_logging("monitor")
+    summaries = production_job(get_settings()).run(sim_run_id or None, force=force)
+    if not summaries:
+        typer.echo("no run to monitor")
+    for summary in summaries:
+        waiting = ", ".join(
+            f"{key} {share:.0%}" for key, share in summary.waiting_for_labels.items()
+        )
+        typer.echo(
+            f"{summary.sim_run_id} at {summary.sim_now:%Y-%m-%d %H:%M}Z: "
+            f"{len(summary.quality_windows)} quality, "
+            f"{len(summary.performance_windows)} performance window(s) written"
+            + (f"; waiting for labels: {waiting}" if waiting else "")
+        )
+        for error in summary.errors:
+            typer.echo(f"  error {error}", err=True)
+    if any(summary.errors for summary in summaries):
+        raise typer.Exit(code=1)
+
+
+@monitor_app.command("calibrate")
+def monitor_calibrate(
+    version: str = typer.Option(..., "--version", help="Registered version of the model."),
+) -> None:
+    """Fit a version's alert calibration on the test split and store it with its MLflow run."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.monitoring.calibration import calibrate_version
+
+    configure_logging("monitor")
+    calibration = calibrate_version(get_settings(), version)
+    if calibration is None:
+        typer.echo(f"version {version}: too few usable test days, nothing stored", err=True)
+        raise typer.Exit(code=1)
+    thresholds = ", ".join(f"{k} {v:.3f}" for k, v in calibration.drift_thresholds.items())
+    typer.echo(
+        f"version {version}: {calibration.windows} days; expected PR-AUC = "
+        f"{calibration.pr_auc_intercept:.3f} + {calibration.pr_auc_slope:.3f} x base rate "
+        f"(residual sd {calibration.pr_auc_residual_sd:.3f}); drift thresholds: {thresholds}"
+    )
+
+
+@monitor_app.command("serve")
+def monitor_serve() -> None:
+    """Run the monitor service: a pass every monitoring.run_interval_s, /healthz and /metrics."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.monitoring.service import serve
+
+    configure_logging("monitor")
+    serve(get_settings())
+
+
 @demo_app.command("skeleton")
 def demo_skeleton(
     start: str = typer.Option(

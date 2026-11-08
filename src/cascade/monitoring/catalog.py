@@ -2,7 +2,9 @@
 
 One row of ``cascade.monitoring_metrics`` is one number: ``metric`` says what it measures,
 ``slice`` which flights it covers, ``model_alias`` and ``model_version`` which model scored them
-(empty for numbers that do not depend on a model), all for one tumbling window of sim time.
+(empty for numbers that do not depend on a model), all for one tumbling window of sim time. Data
+quality uses 6-hour windows and drift and performance daily ones (``cascade.monitoring.job``);
+each row carries its own ``window_start`` and ``window_end``.
 
 The names live here, not in the SQL of the boards or in the monitor code, so the two cannot drift
 apart: ``tests/unit/test_observe_config.py`` fails when a board asks for a metric or a slice this
@@ -33,6 +35,9 @@ MEAN_P: Final = "mean_p"  # mean predicted p_del15 over the same snapshots
 RECALL_TOP10: Final = "recall_top10"  # recall of the window's top 10% by p_del15
 Q90_COVERAGE: Final = "q90_coverage"  # share of delays at or below the predicted q90
 N_LABELED: Final = "n_labeled"
+# The PR-AUC the model's calibration expects for the window's base rate (monitoring.calibration);
+# PerformanceDrop compares PR_AUC with it, on time-trigger snapshots like the calibration.
+PR_AUC_EXPECTED: Final = "pr_auc_expected"
 
 PERFORMANCE_METRICS: Final = (
     PR_AUC,
@@ -44,6 +49,7 @@ PERFORMANCE_METRICS: Final = (
     RECALL_TOP10,
     Q90_COVERAGE,
     N_LABELED,
+    PR_AUC_EXPECTED,
 )
 
 # --- Drift and data quality, per window (no labels needed) --------------------------------------
@@ -55,6 +61,7 @@ MISSING_RATE: Final = "missing_rate"  # slice feature=<name>
 DLQ_COUNT: Final = "dlq_count"
 SCHEMA_VIOLATIONS: Final = "schema_violations"
 N_PREDICTIONS: Final = "n_predictions"
+N_DRIFT_SAMPLE: Final = "n_drift_sample"  # time-trigger snapshots in the drift sample
 
 WINDOW_METRICS: Final = (
     SHARE_DRIFTED,
@@ -65,6 +72,7 @@ WINDOW_METRICS: Final = (
     DLQ_COUNT,
     SCHEMA_VIOLATIONS,
     N_PREDICTIONS,
+    N_DRIFT_SAMPLE,
 )
 
 METRICS: Final = PERFORMANCE_METRICS + WINDOW_METRICS

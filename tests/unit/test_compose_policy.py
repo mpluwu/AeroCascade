@@ -114,7 +114,7 @@ def test_stream_profile_matches_the_makefile_and_the_config_ports() -> None:
 
 
 def test_workers_reach_services_by_their_container_names() -> None:
-    for name in ("processor", "scorer", "label-sink"):
+    for name in ("processor", "scorer", "label-sink", "monitor"):
         environment = services()[name]["environment"]
         assert environment["CASCADE__KAFKA__BOOTSTRAP_SERVERS"] == "kafka:19092", name
         assert environment["CASCADE__POSTGRES__HOST"] == "postgres", name
@@ -195,6 +195,7 @@ def test_published_ports_match_the_spec_table() -> None:
         "processor": ["8001"],
         "scorer": ["8002"],
         "label-sink": [],
+        "monitor": ["8003"],
         "dashboard": ["8501"],
         "prometheus": ["9090"],
         "alertmanager": ["9094"],

@@ -12,12 +12,12 @@ from __future__ import annotations
 import json
 import secrets
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 
-from cascade.common.timeutils import utc_now
+from cascade.common.timeutils import parse_utc, utc_now
 
 STARTING = "starting"
 RUNNING = "running"
@@ -141,3 +141,53 @@ def get_run(connection: psycopg.Connection[Any], sim_run_id: str) -> SimRun | No
         f"SELECT {_COLUMNS} FROM cascade.sim_runs WHERE sim_run_id = %s", (sim_run_id,)
     ).fetchone()
     return None if row is None else _from_row(row)
+
+
+def sim_clock(
+    sim_start: datetime,
+    sim_end: datetime | None,
+    speed: float,
+    notes: dict[str, Any],
+    status: str,
+    now: datetime | None = None,
+) -> datetime:
+    """Return the simulated instant the replay has reached.
+
+    It is the replay's own formula, ``sim_start + (wall_now - wall_start) * speed``, from the wall
+    start the producer stored in ``notes``; a run that has ended stays at its end.
+    """
+    if "wall_start" not in notes:
+        return sim_start
+    if status in ("finished", "aborted") and "wall_end" in notes:
+        now = parse_utc(notes["wall_end"])
+    elapsed = (now or utc_now()) - parse_utc(notes["wall_start"])
+    moment = sim_start + elapsed * speed
+    return min(moment, sim_end) if sim_end is not None else moment
+
+
+def run_clock(run: SimRun, now: datetime | None = None) -> datetime:
+    """The simulated instant ``run`` has reached (``sim_clock`` on its row)."""
+    return sim_clock(run.sim_start, run.sim_end, run.speed, run.notes, run.status, now)
+
+
+def recent_runs(
+    connection: psycopg.Connection[Any], ended_within: timedelta, now: datetime | None = None
+) -> list[SimRun]:
+    """Runs that have not ended, plus those whose replay ended less than ``ended_within`` ago.
+
+    A run's last windows are only closed when it ends, so the monitor keeps watching a run for a
+    while afterwards; the wall end comes from the producer's ``notes.wall_end``.
+    """
+    rows = connection.execute(
+        f"SELECT {_COLUMNS} FROM cascade.sim_runs ORDER BY created_at"
+    ).fetchall()
+    moment = now or utc_now()
+    keep: list[SimRun] = []
+    for run in (_from_row(row) for row in rows):
+        if run.status in ACTIVE_STATUSES:
+            keep.append(run)
+            continue
+        wall_end = run.notes.get("wall_end")
+        if isinstance(wall_end, str) and moment - parse_utc(wall_end) <= ended_within:
+            keep.append(run)
+    return keep

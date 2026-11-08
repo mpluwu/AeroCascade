@@ -42,17 +42,29 @@ Datasources: Prometheus and Postgres (`cascade` DB, read-only user).
 ## 4. Monitor job — `cascade monitor run --sim-run-id ID | --all-active`
 Runs every few wall-clock minutes in the `monitor` service during simulations, and hourly in
 Airflow.
-- **Windows:** tumbling windows of `monitoring.window_hours` on `snapshot_time`. A window is
-  *complete* when sim time ≥ window_end + `scoring_window_min` and labels exist for ≥
-  `label_completeness` of its non-cancelled flights.
+- **Windows** (decided 2026-11-08 from measurements, project notes): tumbling windows on
+  `snapshot_time`, aligned to `monitoring.window_offset_hours` (08:00 UTC, the overnight lull of
+  the US operating day). Data quality uses `window_hours` (6 h) so a broken feed shows within
+  hours; drift and performance use `report_window_hours` (24 h), because 6-hour windows swing with
+  the time of day (PR-AUC sd 0.21, base rate 0.10 at night against 0.37 in the evening). Drift and
+  performance are computed only for days the run replays in full. A window is *complete* when sim
+  time ≥ window_end + `scoring_window_min` and labels exist for ≥ `label_completeness` of its
+  non-cancelled flights.
+- **Calibration** (`cascade.monitoring.calibration`, `cascade monitor calibrate --version N`):
+  each model is calibrated on daily windows of its test split and the result is stored with its
+  MLflow run (`monitoring/calibration.json`): the line `expected PR-AUC = a + b × base rate` with
+  its residual sd, and per drift feature a threshold equal to the `drift_threshold_quantile`
+  (0.95) quantile of its daily distance to the reference. New models get it at training time.
 - **Performance per window** (champion and shadow separately; time triggers and event triggers
   separately): PR-AUC (all and h=120), Brier, ECE, base rate, mean predicted probability, recall
   in top-10%, q90 coverage, n_labeled; slices hub/non-hub and origin flight category.
 - **Feature drift:** Evidently `Report([DataDriftPreset(columns=drift_features)])` with the
   current window sample vs the serving model's `reference_sample.parquet` (from its MLflow
-  artifacts). Use the 0.7.x API and check the argument order of `run()` (current data vs
-  reference). Save HTML to MinIO `reports/drift/{sim_run_id}/...`; write share drifted and
-  per-feature results to `cascade.drift_reports` and `cascade.monitoring_metrics`.
+  artifacts), on time-trigger snapshots (the reference holds no others), with the method and the
+  threshold per feature from the model's calibration. In 0.7.x `run(current_data,
+  reference_data)` takes the current data first. Save HTML to MinIO `reports/drift/{sim_run_id}/...`;
+  write share drifted and per-feature results to `cascade.drift_reports` and
+  `cascade.monitoring_metrics`.
 - **Current-window sample:** reservoir sampling (Algorithm R, seeded) capped at
   `current_sample_rows` (W4).
 - **Prediction drift:** PSI of `p_del15` vs the reference scores.
@@ -68,10 +80,14 @@ Airflow.
 | ScorerErrors | Prometheus | `rate(cascade_score_errors_total[5m]) > 0` | crit | webhook |
 | ConsumerLagHigh | Prometheus | scorer lag > 5,000 for 5 m | warn | webhook |
 | ModelLoadFailed | Prometheus | `increase(cascade_model_load_failures_total[10m]) > 0` | crit | webhook |
-| PerformanceDrop | monitor | window PR-AUC < reference − `pr_auc_drop` for `consecutive_windows` windows | crit | trigger Airflow `cascade_retrain_on_alert` |
-| FeatureDrift | monitor | share drifted ≥ `drift_share_warn` | warn | human review only (no auto-retrain) |
+| PerformanceDrop | monitor | daily PR-AUC (time triggers) < expected for its base rate − `pr_auc_drop` (0.10) for `consecutive_windows` days | crit | trigger Airflow `cascade_retrain_on_alert` |
+| FeatureDrift | monitor | share drifted ≥ `drift_share_warn`, per-feature thresholds from the calibration | warn | human review only (no auto-retrain) |
 | StaleWeather | monitor | stale METAR share > `stale_metar_share` | warn | data-pipeline issue, not a model issue |
 | BaseRateShift | monitor | |Δ base rate| > `base_rate_shift_abs` | info | annotate dashboards |
+Measured before the change (champion v4, Jan–Aug 2026): the first wording (pooled test PR-AUC
+− 0.05, Evidently's default 0.1 thresholds) fired PerformanceDrop on half the healthy test days
+and FeatureDrift on 57% of them; the calibrated rules fire on 0 and 3 of 181 test days and on 0
+of 62 replay days, while a model whose scores are half noise trips PerformanceDrop on 61 of 62.
 Why no automatic retrain on feature drift: weather drifts every day by nature, and retraining on
 every stormy afternoon would churn models without improving them. Performance drop with labels is
 the retraining signal; feature drift is an early warning.

@@ -26,7 +26,7 @@ DASHBOARD_DIR = REPO_ROOT / "infra" / "grafana" / "dashboards"
 GRAFANA = "http://localhost:3001"
 PROMETHEUS = "http://localhost:9090"
 ALERTMANAGER = "http://localhost:9094"
-STREAM_JOBS = {"bento", "processor", "scorer"}
+STREAM_JOBS = {"bento", "processor", "scorer", "monitor"}
 OBSERVE_JOBS = {"prometheus", "kafka-exporter", "alertmanager"}
 
 
