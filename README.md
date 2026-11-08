@@ -120,6 +120,12 @@ uv run cascade monitor run --sim-run-id sim-...     # one run; --force recompute
 uv run cascade monitor calibrate --version 4        # a model's alert calibration (new models get it when trained)
 ```
 
+Alerts (`docs/spec/07` §5) land in `cascade.alerts`: the Prometheus rules
+([`infra/prometheus/rules/cascade.yml`](infra/prometheus/rules/cascade.yml)) through Alertmanager and
+the monitor's webhook, the monitor's own rules after each pass. A PerformanceDrop starts the
+Airflow DAG `cascade_retrain_on_alert`; `uv run cascade monitor ack ID` (or `--all`) takes an alert
+off the open count.
+
 A performance day needs its labels, which come with each flight's gate-out: replay at least to
 12:00 UTC of the next day (`window end + 240 min`, plus late departures) to see one. The alert
 rules compare a day with the champion's own test days (`docs/spec/07` §4-5).

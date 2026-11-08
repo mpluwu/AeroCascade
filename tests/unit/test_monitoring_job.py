@@ -50,6 +50,7 @@ class FakeStore:
         self.requests = requests
         self.metrics: dict[tuple[datetime, str], list[MetricValue]] = {}
         self.drift: dict[datetime, dict[str, Any]] = {}
+        self.alerts: dict[int, dict[str, Any]] = {}
         self.writes = 0
 
     def runs(self, sim_run_ids: Sequence[str] | None) -> list[SimRun]:
@@ -85,6 +86,66 @@ class FakeStore:
 
     def write_drift_report(self, sim_run_id: str, window: Window, **kwargs: Any) -> None:
         self.drift[window.start] = kwargs
+
+    def rule_metrics(self, sim_run_id: str) -> pd.DataFrame:
+        rows = []
+        for (start, family), values in self.metrics.items():
+            hours = 6 if family == QUALITY else 24
+            for v in values:
+                rows.append(
+                    {
+                        "window_start": start,
+                        "window_end": start + timedelta(hours=hours),
+                        "metric": v.metric,
+                        "slice": v.slice,
+                        "model_alias": v.model_alias,
+                        "model_version": v.model_version,
+                        "value": v.value,
+                    }
+                )
+        return pd.DataFrame(
+            rows,
+            columns=[
+                "window_start",
+                "window_end",
+                "metric",
+                "slice",
+                "model_alias",
+                "model_version",
+                "value",
+            ],
+        )
+
+    def record_alert(self, alert: Any) -> int | None:
+        if alert.dedupe_key in {a["alert"].dedupe_key for a in self.alerts.values()}:
+            return None
+        alert_id = len(self.alerts) + 1
+        self.alerts[alert_id] = {"alert": alert, "action": alert.action}
+        return alert_id
+
+    def set_alert_action(self, alert_id: int, action: str) -> None:
+        self.alerts[alert_id]["action"] = action
+
+    def alerts_with_action(
+        self, sim_run_id: str, actions: Sequence[str]
+    ) -> list[tuple[int, str, str, str, str, dict[str, Any]]]:
+        def matches(action: str) -> bool:
+            return any(
+                action.startswith(a[:-1]) if a.endswith("*") else action == a for a in actions
+            )
+
+        return [
+            (
+                alert_id,
+                row["alert"].rule,
+                row["alert"].severity,
+                row["alert"].message,
+                row["action"],
+                json.loads(row["alert"].payload_json()),
+            )
+            for alert_id, row in self.alerts.items()
+            if matches(row["action"])
+        ]
 
 
 def build(
@@ -136,7 +197,7 @@ def build(
     return FakeStore(run, frame, requests), run
 
 
-def reference(version: str) -> ModelReference:
+def reference(version: str, intercept: float = 0.3) -> ModelReference:
     rng = np.random.default_rng(99)
     sample = pd.DataFrame({name: rng.normal(size=500) for name in FEATURE_NAMES})
     sample["o_fltcat"] = rng.integers(0, 4, 500).astype(float)
@@ -148,7 +209,7 @@ def reference(version: str) -> ModelReference:
         window_hours=24,
         window_offset_hours=8,
         windows=100,
-        pr_auc_intercept=0.3,
+        pr_auc_intercept=intercept,
         pr_auc_slope=1.5,
         pr_auc_residual_sd=0.05,
         drift_quantile=0.95,
@@ -321,3 +382,59 @@ def test_the_drift_sample_is_seeded_and_holds_time_triggers_only() -> None:
     )
     assert first.scores == [0.5] * 50
     assert first.champion_version == "4"
+
+
+# --- Alerts (T5.3) ------------------------------------------------------------------------------
+
+
+def stale_model(version: str) -> ModelReference:
+    """A calibration that expects more than any model can give, so every day is a drop."""
+    return reference(version, intercept=0.9)
+
+
+def test_two_low_days_raise_one_performance_drop_and_trigger_one_retrain() -> None:
+    store, run = build(hours_run=80)
+    triggered: list[Any] = []
+
+    def trigger(alert: Any) -> str:
+        triggered.append(alert)
+        return "manual__1"
+
+    monitor = job(store, run, 80, reference=stale_model, trigger_retrain=trigger)
+    [summary] = monitor.run()
+    assert summary.alerts.count("PerformanceDrop") == 1
+    assert summary.retrains == ["manual__1"]
+    [alert] = triggered
+    assert alert.payload["model_version"] == "4"
+    assert alert.payload["cutoff"] == to_iso_utc(START + timedelta(hours=80))
+    row = next(r for r in store.alerts.values() if r["alert"].rule == "PerformanceDrop")
+    assert row["action"] == "airflow:cascade_retrain_on_alert:manual__1"
+    [again] = monitor.run()  # a third low day: still one alert and one retraining per version
+    assert "PerformanceDrop" not in again.alerts and again.retrains == []
+
+
+def test_a_failed_trigger_is_retried_on_the_next_pass() -> None:
+    store, run = build(hours_run=56)
+    answers: list[Any] = [OSError("airflow down"), "manual__2"]
+
+    def trigger(alert: Any) -> str:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return str(answer)
+
+    monitor = job(store, run, 56, reference=stale_model, trigger_retrain=trigger)
+    [first] = monitor.run()
+    assert first.retrains == []
+    row = next(r for r in store.alerts.values() if r["alert"].rule == "PerformanceDrop")
+    assert row["action"].startswith("trigger_failed: airflow down")
+    [second] = monitor.run()
+    assert second.retrains == ["manual__2"]
+    assert row["action"] == "airflow:cascade_retrain_on_alert:manual__2"
+
+
+def test_a_healthy_model_raises_no_performance_drop() -> None:
+    store, run = build(hours_run=56)
+    monitor = job(store, run, 56)
+    [summary] = monitor.run()
+    assert "PerformanceDrop" not in summary.alerts

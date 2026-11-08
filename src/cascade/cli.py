@@ -715,6 +715,26 @@ def monitor_calibrate(
     )
 
 
+_ALERT_IDS = typer.Argument(None, help="Alert ids from cascade.alerts; none means every open one.")
+
+
+@monitor_app.command("ack")
+def monitor_ack(
+    alert_id: list[int] | None = _ALERT_IDS,
+    every: bool = typer.Option(False, "--all", help="Acknowledge every open alert."),
+) -> None:
+    """Acknowledge alerts, so they leave the dashboard's open-alert count."""
+    from cascade.common.config import get_settings
+    from cascade.common.db import connect
+    from cascade.monitoring.store import acknowledge
+
+    if bool(alert_id) == every:
+        raise typer.BadParameter("give alert ids or --all, not both or neither")
+    with connect(get_settings().postgres) as connection:
+        count = acknowledge(connection, None if every else alert_id)
+    typer.echo(f"{count} alert(s) acknowledged")
+
+
 @monitor_app.command("serve")
 def monitor_serve() -> None:
     """Run the monitor service: a pass every monitoring.run_interval_s, /healthz and /metrics."""

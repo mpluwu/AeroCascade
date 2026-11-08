@@ -48,6 +48,22 @@
         "iconColor": "rgba(0, 211, 255, 1)",
         "name": "Annotations & Alerts",
         "type": "dashboard"
+      },
+      {
+        "name": "BaseRateShift",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "cascade-postgres"
+        },
+        "enable": true,
+        "iconColor": "blue",
+        "target": {
+          "rawQuery": true,
+          "format": "table",
+          "editorMode": "code",
+          "refId": "Anno",
+          "rawSql": "SELECT (payload->>'window_start')::timestamptz AS time, rule || ': ' || message AS text FROM cascade.alerts WHERE rule = 'BaseRateShift' AND sim_run_id = '${sim_run_id}'"
+        }
       }
     ]
   },

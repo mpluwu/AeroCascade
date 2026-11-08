@@ -155,7 +155,7 @@ def test_scrape_targets_are_the_compose_services_on_their_configured_ports() -> 
 
 def test_prometheus_loads_the_rules_directory_and_sends_to_alertmanager() -> None:
     config = load_yaml(PROMETHEUS)
-    assert config["rule_files"] == ["/etc/prometheus/rules/*.yml"]
+    assert config["rule_files"] == ["/etc/prometheus/rules/cascade.yml"]
     [manager] = config["alerting"]["alertmanagers"]
     assert manager["static_configs"][0]["targets"] == ["alertmanager:9093"]
     assert (INFRA / "prometheus" / "rules").is_dir()

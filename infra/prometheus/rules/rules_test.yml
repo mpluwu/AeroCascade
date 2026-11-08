@@ -1,0 +1,63 @@
+# promtool test rules: each rule fires on a synthetic series and stays quiet on a healthy one.
+# Not loaded by Prometheus (rule_files matches cascade.yml only).
+rule_files:
+  - cascade.yml
+
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      # 1 request every 30 s; all in the 1 s bucket, none at or below 0.5 s: p99 is about 1 s.
+      - series: 'bentoml_service_request_duration_seconds_bucket{endpoint="/score",le="0.5"}'
+        values: "0+0x30"
+      - series: 'bentoml_service_request_duration_seconds_bucket{endpoint="/score",le="1"}'
+        values: "0+1x30"
+      - series: 'bentoml_service_request_duration_seconds_bucket{endpoint="/score",le="+Inf"}'
+        values: "0+1x30"
+      - series: 'cascade_score_errors_total{reason="bento_unavailable"}'
+        values: "0 0 0 1 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3"
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="cascade-scorer",topic="scoring.requests.v1"}'
+        values: "6000x30"
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="cascade-processor",topic="replay.events.v1"}'
+        values: "90000x30"
+      - series: 'cascade_model_load_failures_total{alias="challenger"}'
+        values: "0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ServiceLatencyHigh
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ServiceLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: warn}
+            exp_annotations:
+              summary: "BentoML /score p99 above 0.5 s for 5 minutes"
+              runbook: "docs/runbook.md#servicelatencyhigh"
+      - eval_time: 3m
+        alertname: ScorerErrors
+        exp_alerts:
+          - exp_labels: {severity: crit}
+            exp_annotations:
+              summary: "The scorer fails to score or store batches"
+              runbook: "docs/runbook.md#scorererrors"
+      - eval_time: 14m
+        alertname: ScorerErrors
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ConsumerLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warn}
+            exp_annotations:
+              summary: "The scorer is more than 5,000 requests behind for 5 minutes"
+              runbook: "docs/runbook.md#consumerlaghigh"
+      - eval_time: 2m
+        alertname: ModelLoadFailed
+        exp_alerts:
+          - exp_labels: {severity: crit, alias: challenger}
+            exp_annotations:
+              summary: "BentoML could not load the challenger model; the old one keeps serving"
+              runbook: "docs/runbook.md#modelloadfailed"
+      - eval_time: 15m
+        alertname: ModelLoadFailed
+        exp_alerts: []

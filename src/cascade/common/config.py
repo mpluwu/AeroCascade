@@ -80,6 +80,8 @@ _TOOL_VARIABLES: dict[str, tuple[str, str]] = {
     "AWS_ACCESS_KEY_ID": ("s3", "access_key_id"),
     "AWS_SECRET_ACCESS_KEY": ("s3", "secret_access_key"),
     "MLFLOW_TRACKING_URI": ("mlflow", "tracking_uri"),
+    "AIRFLOW_ADMIN_USER": ("airflow", "username"),
+    "AIRFLOW_ADMIN_PASSWORD": ("airflow", "password"),
     "MLFLOW_S3_ENDPOINT_URL": ("s3", "endpoint_url"),
 }
 
@@ -488,6 +490,16 @@ class FeastSettings(_Section):
     stats_ttl_days: int = Field(gt=0)
 
 
+class AirflowSettings(_Section):
+    """Airflow's REST API, used by the monitor to start a retraining DAG run."""
+
+    base_url: str
+    retrain_dag_id: str
+    timeout_s: float = Field(gt=0)
+    username: str | None = None
+    password: SecretStr | None = _secret_field()
+
+
 class MlflowSettings(_Section):
     """MLflow tracking server."""
 
@@ -696,6 +708,7 @@ class Settings(BaseSettings):
     postgres: PostgresSettings
     redis: RedisSettings
     feast: FeastSettings
+    airflow: AirflowSettings
     mlflow: MlflowSettings
     s3: S3Settings
     health: HealthSettings
@@ -799,6 +812,7 @@ class Settings(BaseSettings):
                 "redis": True,
                 "feast": True,
                 "mlflow": True,
+                "airflow": True,
                 "s3": True,
                 "health": True,
                 "stream": True,

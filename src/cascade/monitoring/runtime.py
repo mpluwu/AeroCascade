@@ -19,13 +19,15 @@ from cascade.common.config import Settings
 from cascade.common.db import connect
 from cascade.common.logs import get_logger
 from cascade.monitoring import store
+from cascade.monitoring.airflow import AirflowClient
+from cascade.monitoring.alerts import Alert, dag_run_id, retrain_conf
 from cascade.monitoring.drift import DriftResult
 from cascade.monitoring.job import MonitorDeps, MonitorJob
 from cascade.monitoring.performance import MetricValue
 from cascade.monitoring.quality import LetterInfo, letter_info
 from cascade.monitoring.reference import load_reference
 from cascade.monitoring.windows import Window
-from cascade.stream.sim_runs import SimRun, get_run, recent_runs
+from cascade.stream.sim_runs import SimRun, active_run, get_run, recent_runs
 
 log = get_logger(__name__)
 
@@ -98,6 +100,39 @@ class PostgresStore:
                 features=features,
                 report_uri=report_uri,
             )
+
+    def rule_metrics(self, sim_run_id: str) -> pd.DataFrame:
+        """See ``store.rule_metrics``."""
+        with connect(self.settings.postgres) as connection:
+            return store.rule_metrics(connection, sim_run_id)
+
+    def record_alert(self, alert: Alert) -> int | None:
+        """See ``store.insert_alert``."""
+        with connect(self.settings.postgres) as connection:
+            return store.insert_alert(connection, alert)
+
+    def set_alert_action(self, alert_id: int, action: str) -> None:
+        """See ``store.set_alert_action``."""
+        with connect(self.settings.postgres) as connection:
+            store.set_alert_action(connection, alert_id, action)
+
+    def alerts_with_action(
+        self, sim_run_id: str, actions: Sequence[str]
+    ) -> list[tuple[int, str, str, str, str, dict[str, Any]]]:
+        """See ``store.alerts_with_action``."""
+        with connect(self.settings.postgres) as connection:
+            return store.alerts_with_action(connection, sim_run_id, actions)
+
+    def acknowledge_resolved(self, resolved: Sequence[tuple[str, str]]) -> int:
+        """See ``store.acknowledge_resolved``."""
+        with connect(self.settings.postgres) as connection:
+            return store.acknowledge_resolved(connection, resolved)
+
+    def active_run_id(self) -> str | None:
+        """The newest run that has not ended, for service alerts."""
+        with connect(self.settings.postgres) as connection:
+            run = active_run(connection)
+        return None if run is None else run.sim_run_id
 
 
 def read_dead_letters(settings: Settings) -> list[LetterInfo]:
@@ -193,11 +228,26 @@ class S3ReportSaver:
         return f"s3://{s3.buckets.reports}/{key}"
 
 
+def trigger_retrain(settings: Settings, alert: Alert) -> str:
+    """Start ``airflow.retrain_dag_id`` for a PerformanceDrop alert; return the DAG run id."""
+    client = AirflowClient.from_settings(settings)
+    try:
+        return client.trigger(
+            settings.airflow.retrain_dag_id,
+            dag_run_id(alert),
+            retrain_conf(alert),
+            note=alert.message[:500],
+        )
+    finally:
+        client.close()
+
+
 def production_job(settings: Settings) -> MonitorJob:
-    """The job wired to Postgres, MLflow, the dead-letter topic and MinIO."""
+    """The job wired to Postgres, MLflow, the dead-letter topic, MinIO and Airflow."""
     deps = MonitorDeps(
         reference=lambda version: load_reference(settings, version),
         dead_letters=lambda: read_dead_letters(settings),
         save_report=S3ReportSaver(settings),
+        trigger_retrain=lambda alert: trigger_retrain(settings, alert),
     )
     return MonitorJob(settings, PostgresStore(settings), deps)

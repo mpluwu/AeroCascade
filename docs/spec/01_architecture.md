@@ -370,6 +370,11 @@ feast:                         # online features for the UI and what-if (chapter
   airport_state_ttl_hours: 3
   stats_ttl_days: 62
 
+airflow:                       # the monitor triggers DAGs through Airflow 3's REST API (07 §7)
+  base_url: http://localhost:8080   # containers override with http://airflow:8080
+  retrain_dag_id: cascade_retrain_on_alert
+  timeout_s: 10
+
 mlflow:
   tracking_uri: http://localhost:5000
   healthcheck_experiment: cascade-healthcheck

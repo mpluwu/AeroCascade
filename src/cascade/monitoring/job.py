@@ -28,7 +28,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -36,9 +36,10 @@ import pandas as pd
 
 from cascade.common.config import Settings
 from cascade.common.logs import get_logger
-from cascade.common.timeutils import utc_now
+from cascade.common.timeutils import to_iso_utc, utc_now
 from cascade.features.schema import FEATURE_NAMES
 from cascade.monitoring import catalog
+from cascade.monitoring.alerts import ACTION_RETRAIN, PERFORMANCE_DROP, Alert, evaluate_rules
 from cascade.monitoring.drift import DriftResult, feature_drift, psi
 from cascade.monitoring.performance import MetricValue, label_counts, window_performance
 from cascade.monitoring.quality import METAR_AGE_FEATURE, LetterInfo, dead_letter_values
@@ -51,6 +52,7 @@ from cascade.stream.sim_runs import ABORTED, FINISHED, SimRun, run_clock
 log = get_logger(__name__)
 
 ENDED_STATUSES = (FINISHED, ABORTED)
+TRIGGER_FAILED = "trigger_failed"
 TIME_SLICE = catalog.slice_name("trigger", "time")
 
 
@@ -88,6 +90,24 @@ class MonitorStore(Protocol):
     ) -> None:
         """Replace the window's drift report row."""
 
+    def rule_metrics(self, sim_run_id: str) -> pd.DataFrame:
+        """The window numbers the alert rules read."""
+
+    def record_alert(self, alert: Alert) -> int | None:
+        """Store an alert unless its key exists; the new id, or ``None``."""
+
+    def set_alert_action(self, alert_id: int, action: str) -> None:
+        """Record what was done about an alert."""
+
+    def alerts_with_action(
+        self, sim_run_id: str, actions: Sequence[str]
+    ) -> list[tuple[int, str, str, str, str, dict[str, Any]]]:
+        """The run's alerts whose action is still to be done."""
+
+
+def _no_airflow(alert: Alert) -> str:
+    raise RuntimeError("no Airflow client configured")
+
 
 @dataclass(frozen=True)
 class MonitorDeps:
@@ -96,6 +116,7 @@ class MonitorDeps:
     reference: Callable[[str], ModelReference]
     dead_letters: Callable[[], list[LetterInfo]] = list
     save_report: Callable[[str, Window, DriftResult], str | None] = lambda run, window, drift: None
+    trigger_retrain: Callable[[Alert], str] = _no_airflow
     now: Callable[[], datetime] = utc_now
 
 
@@ -110,6 +131,8 @@ class RunSummary:
     performance_windows: list[str] = field(default_factory=list)
     waiting_for_labels: dict[str, float] = field(default_factory=dict)
     partial_windows: list[str] = field(default_factory=list)
+    alerts: list[str] = field(default_factory=list)
+    retrains: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
 
@@ -318,6 +341,11 @@ class MonitorJob:
                 attempt(window, drift)
             if sim_now >= window.end + due and window.start not in done[PERFORMANCE]:
                 attempt(window, performance)
+        try:
+            self._alerts(run, sim_now, summary)
+        except Exception as error:
+            log.exception("monitor.alerts_failed", sim_run_id=run.sim_run_id)
+            summary.errors.append(f"alerts: {type(error).__name__}: {error}"[:500])
         log.info(
             "monitor.run_done",
             sim_run_id=run.sim_run_id,
@@ -326,9 +354,54 @@ class MonitorJob:
             drift=len(summary.drift_windows),
             performance=len(summary.performance_windows),
             waiting=len(summary.waiting_for_labels),
+            alerts=len(summary.alerts),
             errors=len(summary.errors),
         )
         return summary
+
+    def _alerts(self, run: SimRun, sim_now: datetime, summary: RunSummary) -> None:
+        """Raise the run's new alerts, then do the retrainings still outstanding.
+
+        A PerformanceDrop is stored first and acted on second, from the store: a trigger that
+        failed (Airflow down) is tried again on every pass until it succeeds, under one DAG run
+        id, so a crash between the two steps can neither lose a retraining nor start two.
+        """
+        metrics = self.store.rule_metrics(run.sim_run_id)
+        for alert in evaluate_rules(metrics, run.sim_run_id, self.settings):
+            if alert.rule == PERFORMANCE_DROP:
+                alert = replace(alert, payload={**alert.payload, "cutoff": to_iso_utc(sim_now)})
+            if self.store.record_alert(alert) is not None:
+                summary.alerts.append(alert.rule)
+                log.warning(
+                    "monitor.alert",
+                    sim_run_id=run.sim_run_id,
+                    rule=alert.rule,
+                    severity=alert.severity,
+                    message=alert.message,
+                )
+        pending = self.store.alerts_with_action(
+            run.sim_run_id, [ACTION_RETRAIN, f"{TRIGGER_FAILED}*"]
+        )
+        for alert_id, rule, severity, message, _, payload in pending:
+            alert = Alert(
+                rule=rule,
+                severity=severity,
+                message=message,
+                action=ACTION_RETRAIN,
+                dedupe_key=str(payload.get("dedupe_key")),
+                sim_run_id=run.sim_run_id,
+                payload=payload,
+            )
+            try:
+                run_id = self.deps.trigger_retrain(alert)
+            except Exception as error:
+                log.warning("monitor.retrain_not_triggered", alert_id=alert_id, error=str(error))
+                self.store.set_alert_action(alert_id, f"{TRIGGER_FAILED}: {error}"[:500])
+                continue
+            dag = self.settings.airflow.retrain_dag_id
+            self.store.set_alert_action(alert_id, f"airflow:{dag}:{run_id}")
+            summary.retrains.append(run_id)
+            log.info("monitor.retrain_triggered", alert_id=alert_id, dag_run_id=run_id)
 
     def _tally(self, run: SimRun, window: Window) -> RequestTally:
         return tally_requests(

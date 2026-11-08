@@ -92,6 +92,12 @@ Why no automatic retrain on feature drift: weather drifts every day by nature, a
 every stormy afternoon would churn models without improving them. Performance drop with labels is
 the retraining signal; feature drift is an early warning.
 The webhook receiver is a small FastAPI app inside the `monitor` service (`POST /alertmanager`).
+Every alert row carries a `dedupe_key`, written once: a rerun pass or a resent Alertmanager group
+never doubles a row or an action. PerformanceDrop is keyed by run and model version (one
+retraining per stale model); its trigger is retried on every pass under one DAG run id until
+Airflow accepts it (HTTP 409 for an existing run counts as accepted), with `conf.cutoff` fixed at
+the sim clock of the alert. A resolved Prometheus alert acknowledges its firing row; BaseRateShift
+rows are stored acknowledged, as annotations.
 
 ## 6. Continual learning policy
 **Triggers**

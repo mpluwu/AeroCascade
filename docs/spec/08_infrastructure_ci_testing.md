@@ -100,7 +100,8 @@ Postgres on 5432 changes one line. Containers always use `postgres:5432`.
 4. standard tool variables, process environment before `.env`, so nothing compose already shares is
    repeated: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_READONLY_USER`,
    `POSTGRES_READONLY_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (section `s3`),
-   `MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL` (`s3.endpoint_url`);
+   `MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL` (`s3.endpoint_url`), `AIRFLOW_ADMIN_USER` and
+   `AIRFLOW_ADMIN_PASSWORD` (section `airflow`, for the monitor's DAG trigger);
 5. `configs/default.yaml`.
 
 Complex values are JSON (`CASCADE__SCOPE__CARRIERS='["UA","DL"]'`). A misspelled `CASCADE__` section

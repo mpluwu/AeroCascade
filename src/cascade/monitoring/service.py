@@ -3,24 +3,28 @@
 ``cascade monitor serve`` starts one FastAPI app under uvicorn. A daemon thread runs a monitor
 pass over the active runs every ``monitoring.run_interval_s`` wall seconds; at 300x that is one
 pass per 2.5 simulated hours, so a 6-hour window is written within a pass of closing. The HTTP
-side only reports on the loop, so a slow pass never blocks a health probe. The Alertmanager
-webhook (T5.3) lives in this same app.
+side only reports on the loop, so a slow pass never blocks a health probe.
 
 Health is the loop's heartbeat: the thread stamps the time at the end of every pass, failed or
 not, and ``/healthz`` fails when the stamp is older than three intervals, which is what a hung
 pass (a stuck query, say) looks like from outside.
+
+``POST /alertmanager`` receives the Prometheus alerts (latency, scorer errors, consumer lag,
+model loads) and writes them to ``cascade.alerts`` next to the monitor's own (07 §5).
 """
 
 from __future__ import annotations
 
+import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from cascade.common.config import Settings
 from cascade.common.logs import get_logger
+from cascade.monitoring.alerts import Alert, alertmanager_alerts, fingerprints_resolved
 from cascade.monitoring.job import MonitorJob, RunSummary
 
 log = get_logger(__name__)
@@ -37,6 +41,7 @@ class MonitorMetrics:
     pass_seconds: Any
     windows: Any
     last_pass: Any
+    webhook: Any
 
     @classmethod
     def create(cls) -> MonitorMetrics:
@@ -64,6 +69,12 @@ class MonitorMetrics:
             last_pass=Gauge(
                 "cascade_monitor_last_pass_timestamp_seconds",
                 "Wall time at the end of the last pass",
+                registry=registry,
+            ),
+            webhook=Counter(
+                "cascade_monitor_webhook_alerts_total",
+                "Alerts received from Alertmanager",
+                ["status"],
                 registry=registry,
             ),
         )
@@ -128,12 +139,31 @@ class MonitorLoop:
         self._stop.set()
 
 
-def create_app(loop: MonitorLoop, settings: Settings) -> Any:
-    """The FastAPI app around a loop (started by the app's lifespan, stopped with it)."""
+class AlertStore(Protocol):
+    """What the webhook writes through; ``PostgresStore`` in production."""
+
+    def record_alert(self, alert: Alert) -> int | None:
+        """Store an alert unless its key exists."""
+
+    def acknowledge_resolved(self, resolved: Sequence[tuple[str, str]]) -> int:
+        """Acknowledge the firing rows of resolved alerts."""
+
+    def active_run_id(self) -> str | None:
+        """The run going on now, if any."""
+
+
+def create_app(loop: MonitorLoop, settings: Settings, alert_store: AlertStore | None = None) -> Any:
+    """The FastAPI app around a loop (started by the app's lifespan, stopped with it).
+
+    ``POST /alertmanager`` takes Alertmanager's webhook (payload version 4). A failure to store
+    answers 503, which makes Alertmanager send the group again; the dedupe keys make that safe.
+    """
     from contextlib import asynccontextmanager
 
-    from fastapi import FastAPI, Response
+    from fastapi import Body, FastAPI, Response
     from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+    store = alert_store if alert_store is not None else getattr(loop.job, "store", None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> Any:
@@ -153,6 +183,35 @@ def create_app(loop: MonitorLoop, settings: Settings) -> Any:
     def metrics() -> Response:
         return Response(generate_latest(loop.metrics.registry), media_type=CONTENT_TYPE_LATEST)
 
+    @app.post("/alertmanager")
+    def alertmanager(body: dict[str, Any] = Body(...)) -> Response:  # noqa: B008
+        if store is None:
+            return Response("no alert store\n", status_code=503, media_type="text/plain")
+        try:
+            try:
+                run = store.active_run_id()
+            except Exception:
+                run = None  # the alert matters more than its run
+            alerts = alertmanager_alerts(body, run)
+            written = sum(store.record_alert(alert) is not None for alert in alerts)
+            acknowledged = store.acknowledge_resolved(fingerprints_resolved(alerts))
+        except Exception:
+            log.exception("monitor.webhook_failed", service="monitor")
+            return Response("could not store\n", status_code=503, media_type="text/plain")
+        for alert in alerts:
+            loop.metrics.webhook.labels(alert.payload.get("status", "firing")).inc()
+            log.warning(
+                "monitor.service_alert",
+                service="monitor",
+                rule=alert.rule,
+                status=alert.payload.get("status"),
+                severity=alert.severity,
+            )
+        return Response(
+            json.dumps({"received": len(alerts), "written": written, "acknowledged": acknowledged}),
+            media_type="application/json",
+        )
+
     @app.get("/status")
     def status() -> dict[str, Any]:
         return {
@@ -165,6 +224,8 @@ def create_app(loop: MonitorLoop, settings: Settings) -> Any:
                     "performance_windows": summary.performance_windows,
                     "waiting_for_labels": summary.waiting_for_labels,
                     "partial_windows": summary.partial_windows,
+                    "alerts": summary.alerts,
+                    "retrains": summary.retrains,
                     "errors": summary.errors,
                 }
                 for summary in loop.last_summaries

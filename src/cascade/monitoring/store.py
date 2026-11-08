@@ -212,3 +212,121 @@ def write_drift_report(
                 report_uri,
             ),
         )
+
+
+# --- Alerts -------------------------------------------------------------------------------------
+
+# What the monitor rules read back: the run's window numbers, whole window or time triggers.
+_RULE_METRICS = (
+    catalog.PR_AUC,
+    catalog.PR_AUC_EXPECTED,
+    catalog.SHARE_DRIFTED,
+    catalog.STALE_METAR_SHARE,
+    catalog.BASE_RATE_SHIFT,
+)
+
+
+def rule_metrics(connection: psycopg.Connection[Any], sim_run_id: str) -> pd.DataFrame:
+    """The numbers the monitor's alert rules read, for every window of the run."""
+    rows = connection.execute(
+        """SELECT window_start, window_end, metric, slice, model_alias, model_version, value
+             FROM cascade.monitoring_metrics
+            WHERE sim_run_id = %s AND metric = ANY(%s) AND slice IN ('all', 'trigger=time')""",
+        (sim_run_id, list(_RULE_METRICS)),
+    ).fetchall()
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "window_start",
+            "window_end",
+            "metric",
+            "slice",
+            "model_alias",
+            "model_version",
+            "value",
+        ],
+    )
+
+
+def insert_alert(connection: psycopg.Connection[Any], alert: Any) -> int | None:
+    """Write an alert unless its ``dedupe_key`` is already stored; return the new row's id."""
+    row = connection.execute(
+        """INSERT INTO cascade.alerts (severity, rule, sim_run_id, message, payload, action,
+               acknowledged)
+           SELECT %s, %s, %s, %s, %s::jsonb, %s, %s
+            WHERE NOT EXISTS (SELECT 1 FROM cascade.alerts WHERE payload->>'dedupe_key' = %s)
+           RETURNING id""",
+        (
+            alert.severity,
+            alert.rule,
+            alert.sim_run_id,
+            alert.message,
+            alert.payload_json(),
+            alert.action,
+            alert.acknowledged,
+            alert.dedupe_key,
+        ),
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+def set_alert_action(connection: psycopg.Connection[Any], alert_id: int, action: str) -> None:
+    """Record what was done about an alert."""
+    connection.execute("UPDATE cascade.alerts SET action = %s WHERE id = %s", (action, alert_id))
+
+
+def alerts_with_action(
+    connection: psycopg.Connection[Any], sim_run_id: str, actions: Sequence[str]
+) -> list[tuple[int, str, str, str, str, dict[str, Any]]]:
+    """``(id, rule, severity, message, action, payload)`` of the run's alerts still to act on.
+
+    ``actions`` are exact values, or prefixes ending in ``*``.
+    """
+    exact = [a for a in actions if not a.endswith("*")]
+    prefixes = [a[:-1] + "%" for a in actions if a.endswith("*")]
+    rows = connection.execute(
+        """SELECT id, rule, severity, message, action, payload FROM cascade.alerts
+            WHERE sim_run_id = %s AND (action = ANY(%s) OR action LIKE ANY(%s))
+            ORDER BY id""",
+        (sim_run_id, exact, prefixes),
+    ).fetchall()
+    return [
+        (
+            int(r[0]),
+            str(r[1]),
+            str(r[2]),
+            str(r[3]),
+            str(r[4]),
+            r[5] if isinstance(r[5], dict) else json.loads(r[5]),
+        )
+        for r in rows
+    ]
+
+
+def acknowledge_resolved(
+    connection: psycopg.Connection[Any], resolved: Sequence[tuple[str, str]]
+) -> int:
+    """Acknowledge the firing rows whose Alertmanager resolution just arrived."""
+    count = 0
+    for fingerprint, starts_at in resolved:
+        result = connection.execute(
+            """UPDATE cascade.alerts SET acknowledged = true
+                WHERE payload->>'fingerprint' = %s AND payload->>'starts_at' = %s
+                  AND payload->>'status' = 'firing' AND NOT acknowledged""",
+            (fingerprint, starts_at),
+        )
+        count += result.rowcount or 0
+    return count
+
+
+def acknowledge(connection: psycopg.Connection[Any], alert_ids: Sequence[int] | None) -> int:
+    """Acknowledge alerts by id, or every open one (``None``)."""
+    if alert_ids is None:
+        result = connection.execute(
+            "UPDATE cascade.alerts SET acknowledged = true WHERE NOT acknowledged"
+        )
+    else:
+        result = connection.execute(
+            "UPDATE cascade.alerts SET acknowledged = true WHERE id = ANY(%s)", (list(alert_ids),)
+        )
+    return result.rowcount or 0

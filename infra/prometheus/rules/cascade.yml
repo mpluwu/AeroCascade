@@ -1,0 +1,47 @@
+# The Prometheus alert rules of chapter 07 section 5. The monitor job evaluates the other four
+# (PerformanceDrop, FeatureDrift, StaleWeather, BaseRateShift) on its windows of simulated time.
+# Every alert goes to Alertmanager, then to the monitor's webhook, which writes cascade.alerts.
+#
+# Checked by promtool in tests/integration/test_alert_rules.py (rules_test.yml beside this file),
+# and against the thresholds of chapter 07 by tests/unit/test_alerts.py.
+groups:
+  - name: cascade-service
+    rules:
+      - alert: ServiceLatencyHigh
+        # Server-side time of BentoML's /score; the scorer's round trip is on the board as well.
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(bentoml_service_request_duration_seconds_bucket{endpoint="/score"}[1m]))
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "BentoML /score p99 above 0.5 s for 5 minutes"
+          runbook: "docs/runbook.md#servicelatencyhigh"
+
+      - alert: ScorerErrors
+        # Any failed attempt to score or store a batch; the scorer holds and retries meanwhile.
+        expr: sum(rate(cascade_score_errors_total[5m])) > 0
+        labels:
+          severity: crit
+        annotations:
+          summary: "The scorer fails to score or store batches"
+          runbook: "docs/runbook.md#scorererrors"
+
+      - alert: ConsumerLagHigh
+        expr: sum(kafka_consumergroup_lag_sum{consumergroup="cascade-scorer"}) > 5000
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The scorer is more than 5,000 requests behind for 5 minutes"
+          runbook: "docs/runbook.md#consumerlaghigh"
+
+      - alert: ModelLoadFailed
+        expr: sum by (alias) (increase(cascade_model_load_failures_total[10m])) > 0
+        labels:
+          severity: crit
+        annotations:
+          summary: "BentoML could not load the {{ $labels.alias }} model; the old one keeps serving"
+          runbook: "docs/runbook.md#modelloadfailed"

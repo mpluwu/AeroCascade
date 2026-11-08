@@ -1489,7 +1489,7 @@
       "id": 22,
       "gridPos": {
         "h": 8,
-        "w": 6,
+        "w": 4,
         "x": 0,
         "y": 32
       }
@@ -1553,8 +1553,8 @@
       "id": 23,
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 6,
+        "w": 5,
+        "x": 4,
         "y": 32
       }
     },
@@ -1629,8 +1629,72 @@
       "id": 24,
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 12,
+        "w": 5,
+        "x": 9,
+        "y": 32
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Alerts from Alertmanager (10 min)",
+      "description": "Prometheus alerts delivered to the monitor's webhook and written to cascade.alerts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cascade-prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cascade-prometheus"
+          },
+          "expr": "sum by (status) (increase(cascade_monitor_webhook_alerts_total[10m]))",
+          "legendFormat": "{{status}}",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMin": 0
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 25,
+      "gridPos": {
+        "h": 8,
+        "w": 5,
+        "x": 14,
         "y": 32
       }
     },
@@ -1690,18 +1754,18 @@
           "sort": "desc"
         }
       },
-      "id": 25,
+      "id": 26,
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 18,
+        "w": 5,
+        "x": 19,
         "y": 32
       }
     },
     {
       "type": "row",
       "title": "Kafka and processor",
-      "id": 26,
+      "id": 27,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1774,7 +1838,7 @@
           "sort": "desc"
         }
       },
-      "id": 27,
+      "id": 28,
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1838,7 +1902,7 @@
           "sort": "desc"
         }
       },
-      "id": 28,
+      "id": 29,
       "gridPos": {
         "h": 8,
         "w": 12,

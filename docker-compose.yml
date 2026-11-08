@@ -371,6 +371,11 @@ services:
       # The monitor writes monitoring_metrics, drift_reports and alerts, so it is the owner role.
       POSTGRES_USER: ${POSTGRES_USER:?run make env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+      # PerformanceDrop starts cascade_retrain_on_alert through Airflow's REST API (airflow profile);
+      # while Airflow is down the alert waits and the trigger is retried on every pass.
+      CASCADE__AIRFLOW__BASE_URL: http://airflow:8080
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:?run make env}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?run make env}
     depends_on:
       kafka:
         condition: service_healthy
