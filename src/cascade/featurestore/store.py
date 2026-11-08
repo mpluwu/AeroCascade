@@ -210,12 +210,15 @@ def export_stats(settings: Settings) -> ExportResult:
     return ExportResult(rows, months)
 
 
-def materialize(store: FeatureStore, settings: Settings, as_of: datetime) -> list[str]:
+def materialize(
+    store: FeatureStore, settings: Settings, as_of: datetime, *, airport_state: bool = True
+) -> list[str]:
     """Load the online store with the values in effect at ``as_of``; returns the views loaded.
 
     Explicit dates, never wall-clock time: each view takes its rows in ``[as_of - ttl, as_of]``,
     both ends included, and keeps the newest per key. ``airport_state`` is loaded too when the
-    backfill has written states, so the dashboard works for a past instant with no replay running.
+    backfill has written states, so the dashboard works for a past instant with no replay running;
+    a replay skips it, because its processor pushes fresh states anyway.
     """
     as_of = ensure_utc(as_of)
     paths = FeastPaths(settings.data_path)
@@ -226,7 +229,7 @@ def materialize(store: FeatureStore, settings: Settings, as_of: datetime) -> lis
         raise FileNotFoundError(f"no Feast sources for {missing}: run `cascade feast export-stats`")
     store.materialize(start_date=as_of - stats_ttl, end_date=as_of, feature_views=list(STATS_VIEWS))
     views.extend(STATS_VIEWS)
-    if any(paths.airport_state_dir.glob("*.parquet")):
+    if airport_state and any(paths.airport_state_dir.glob("*.parquet")):
         state_ttl = timedelta(hours=settings.feast.airport_state_ttl_hours)
         store.materialize(
             start_date=as_of - state_ttl, end_date=as_of, feature_views=[AIRPORT_STATE_VIEW]

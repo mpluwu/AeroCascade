@@ -17,6 +17,8 @@
 | `cascade_snapshots_emitted_total` | counter | trigger | processor |
 | `cascade_engine_tails` / `cascade_engine_pending_triggers` | gauge | — | processor |
 | `cascade_processing_seconds` | histogram | — | processor (per event group) |
+| `cascade_feast_push_rows_total` / `cascade_feast_push_failures_total` | counter | — | processor (airport_state to Feast) |
+| `cascade_processor_rebuilt_requests_total` | counter | — | processor (recomputed while rebuilding, not republished) |
 | `cascade_score_batch_size` | histogram | — | scorer |
 | `cascade_score_request_seconds` | histogram | — | scorer (round trip to BentoML) |
 | `cascade_predictions_total` | counter | alias, is_shadow | scorer |

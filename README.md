@@ -93,11 +93,14 @@ make report-assets # figures, tables and metrics so far, listed in reports/asset
 
 The replay producer runs on the host and reads `data/events/`. Predictions land in
 `cascade.predictions`, labels in `cascade.labels`, and each run has a row in `cascade.sim_runs`.
+Before pacing starts, the replay loads Feast's statistics as of the run's start; during the run the
+processor pushes airport state to Feast. A processor restarted mid-run, or started after a run
+ended, rebuilds from the run's start offset and publishes only what it had not committed.
 
 | Service | Address (localhost only) | Notes |
 |---|---|---|
 | BentoML | `http://localhost:3000` | `POST /score`, `POST /model_info`, `/readyz` |
-| Processor metrics | `http://localhost:8001/metrics` | Prometheus format |
+| Processor | `http://localhost:8001/metrics`, `/healthz` | Prometheus format; healthz from the loop's heartbeat |
 | Scorer metrics | `http://localhost:8002/metrics` | Prometheus format |
 | OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
 

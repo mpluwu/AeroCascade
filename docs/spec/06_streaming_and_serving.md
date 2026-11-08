@@ -6,7 +6,12 @@
   to `scoring.requests.v1` (key `flight_id`); pushes `airport_state` to Feast `cascade_sim` every
   15 simulated minutes per airport (batched).
 - Commits offsets after publishing (at-least-once). Restart = rebuild state from `start_offset`
-  and re-emit; downstream sinks are idempotent.
+  and re-emit; downstream sinks are idempotent. While rebuilding up to the group's committed
+  offset nothing is published, pushed or committed (that output was delivered before the commit).
+- Processes the newest run: while it is active, and after it ended if the committed offset is short
+  of the run's `end_offset` (written by the replay after `RUN_END`), so a processor that was down
+  catches up. A newer run supersedes one that never got its `RUN_END`.
+- A failed Feast push is counted (`cascade_feast_push_failures_total`) and logged; scoring goes on.
 - Exposes `/healthz` and Prometheus metrics on :8001 (chapter 07 §2).
 
 ```python

@@ -245,3 +245,22 @@ def test_backfilled_states_materialize_for_a_past_instant(settings: Settings, st
     fs.export_stats(settings)
     assert fs.materialize(store, settings, when) == [*STATS_VIEWS, AIRPORT_STATE_VIEW]
     assert fs.read_airport_states(store, ["SFO"]).loc[0, "vis_sm"] == 1.5
+
+
+def test_importing_feast_leaves_prometheus_metrics_in_memory() -> None:
+    """Feast 0.67 sets the multiprocess variables on import; the package guard undoes that.
+
+    A fresh interpreter, because in this one ``prometheus_client`` is long imported already.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import os, cascade.featurestore, prometheus_client.values as v; "
+        "print(v.ValueClass is v.MutexValue, 'PROMETHEUS_MULTIPROC_DIR' in os.environ, "
+        "'PROMETHEUS_MULTIPROCESS_DIR' in os.environ)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert result.stdout.split() == ["True", "False", "False"]

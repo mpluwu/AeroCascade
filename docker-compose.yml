@@ -248,19 +248,24 @@ services:
     restart: unless-stopped
     command: ["cascade", "stream", "processor"]
     ports: ["127.0.0.1:8001:8001"]
-    # The monthly statistics the engine reads, the same files the batch backfill reads (parity).
+    # The monthly statistics the engine reads, the same files the batch backfill reads (parity), and
+    # the Feast registry the host applies (make feast-apply, or any make replay) for airport_state.
     volumes:
       - ./data/features/stats:/app/data/features/stats:ro
+      - ./data/feast:/app/data/feast:ro
     environment:
       CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
       CASCADE__POSTGRES__HOST: postgres
       CASCADE__POSTGRES__PORT: "5432"
+      CASCADE__REDIS__HOST: redis
       POSTGRES_USER: ${POSTGRES_USER:?run make env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
     depends_on:
       kafka:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       # The loop touches a heartbeat file on every pass, waiting included; a hung loop goes stale.

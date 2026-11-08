@@ -168,6 +168,7 @@ class EngineCounters:
     triggers_in_the_past: int = 0
     suppressed_triggers: int = 0
     snapshots: int = 0
+    groups: int = 0
 
 
 @dataclass
@@ -268,6 +269,21 @@ class FeatureEngine:
             overdue_lookback=self.config.overdue_lookback,
         )
 
+    @property
+    def tail_count(self) -> int:
+        """Aircraft whose legs the engine holds now (a gauge for the processor)."""
+        return len(self._tails)
+
+    @property
+    def pending_trigger_count(self) -> int:
+        """Time triggers registered and not yet fired (a gauge for the processor)."""
+        return len(self._triggers)
+
+    @property
+    def clock(self) -> datetime | None:
+        """The ``available_at`` of the last group processed: the engine's simulated now."""
+        return self._clock
+
     def drain_airport_states(self) -> list[AirportState]:
         """Return the airport states recorded since the last call, in time then airport order."""
         states, self._states = self._states, []
@@ -283,6 +299,7 @@ class FeatureEngine:
         return self._process(moment, group)
 
     def _process(self, moment: datetime, group: list[EventEnvelope]) -> list[Snapshot]:
+        self.counters.groups += 1
         snapshots = self._fire_before(moment)
         self._record_states(moment, inclusive=False)
         event_triggers: set[tuple[str, str]] = set()

@@ -96,6 +96,25 @@ def processor_caught_up(settings: Settings, topic: str, target: int, timeout_s: 
     return False
 
 
+def load_feast_stats(settings: Settings, as_of: datetime) -> bool:
+    """Load Feast's statistics as of the run's start, for the dashboard and what-if.
+
+    The processor reads the Parquet tables itself, so a failure here costs no score: it is logged,
+    recorded in the run's notes, and the replay goes on.
+    """
+    try:
+        from cascade.featurestore import store as fs
+
+        fs.export_stats(settings)
+        store = fs.open_store(settings, "sim")
+        fs.apply(store, settings)
+        fs.materialize(store, settings, as_of, airport_state=False)
+    except Exception as error:
+        log.error("replay.feast_stats_failed", error=str(error)[:500])
+        return False
+    return True
+
+
 def run_replay(
     settings: Settings,
     start: datetime,
@@ -123,7 +142,11 @@ def run_replay(
     topic = settings.replay.topic
     bus = KafkaBus(settings)
     start_offset = topic_end_offset(settings, topic)
-    notes = {"drop_metar": sorted(drop_metar), "max_speed": max_speed}
+    notes: dict[str, object] = {
+        "drop_metar": sorted(drop_metar),
+        "max_speed": max_speed,
+        "feast_stats": load_feast_stats(settings, start),
+    }
     with connect(settings.postgres) as connection:
         create_run(
             connection,
@@ -196,8 +219,16 @@ def run_replay(
         )
         bus.publish(topic, *_encoded(end_marker))
         bus.flush()
+        # The offset after RUN_END: a processor whose committed offset is short of it has not
+        # finished this run and catches up after a restart (cascade.stream.processor).
+        end_offset = topic_end_offset(settings, topic)
         with connect(settings.postgres) as connection:
-            set_status(connection, window.sim_run_id, status, {"wall_end": to_iso_utc(utc_now())})
+            set_status(
+                connection,
+                window.sim_run_id,
+                status,
+                {"wall_end": to_iso_utc(utc_now()), "end_offset": end_offset},
+            )
         log.info("replay.ended", sim_run_id=window.sim_run_id, status=status)
     return window.sim_run_id
 
