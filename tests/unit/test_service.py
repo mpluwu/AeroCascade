@@ -12,7 +12,7 @@ from cascade.features.schema import FEATURE_NAMES
 from cascade.serving import service as service_module
 from cascade.serving.model_manager import LoadedModel, ModelManager, ModelNotLoadedError
 from cascade.serving.schemas import ScoreRequest
-from cascade.serving.service import CascadeScorer
+from cascade.serving.service import CascadeScorer, service_metrics
 
 SCHEMA = {
     "version": "fs_v1",
@@ -315,6 +315,66 @@ def test_load_failures_reach_the_callback_per_alias() -> None:
     )
     models.refresh()
     assert failures == ["champion"]
+
+
+def test_on_change_hears_every_load_swap_and_drop_but_not_a_failure() -> None:
+    versions: dict[str, str | None] = {"champion": "7", "challenger": "8"}
+    heard: list[tuple[str, str | None]] = []
+
+    def load(alias: str, version: str) -> LoadedModel:
+        if version == "bad":
+            raise OSError("artifact store down")
+        return loaded(version)
+
+    def resolve(alias: str) -> tuple[str, str | None] | None:
+        version = versions[alias]
+        return None if version is None else (version, None)
+
+    models = ModelManager(
+        "cascade-del15",
+        ["champion", "challenger"],
+        resolve,
+        load,
+        on_change=lambda a, v: heard.append((a, v)),
+    )
+    models.refresh()
+    models.refresh()  # nothing changed, nothing heard
+    versions.update(champion="8", challenger=None)  # the challenger was promoted
+    models.refresh()
+    versions["champion"] = "bad"
+    models.refresh()
+    assert heard == [
+        ("champion", "7"),
+        ("challenger", "8"),
+        ("champion", "8"),
+        ("challenger", None),
+    ]
+
+
+def test_a_failing_change_listener_never_stops_a_refresh() -> None:
+    def listener(alias: str, version: str | None) -> None:
+        raise RuntimeError("metrics broken")
+
+    models = ModelManager(
+        "cascade-del15",
+        ["champion"],
+        lambda alias: ("7", None),
+        lambda a, v: loaded(v),
+        on_change=listener,
+    )
+    assert models.refresh() is True
+    assert models.get("champion").version == "7"
+
+
+def test_the_version_gauge_holds_the_number_and_zero_when_unloaded() -> None:
+    import prometheus_client
+
+    metrics = service_metrics()
+    metrics.set_model_version("champion", "4")
+    metrics.set_model_version("challenger", None)
+    sample = prometheus_client.REGISTRY.get_sample_value
+    assert sample("cascade_model_version", {"alias": "champion"}) == 4.0
+    assert sample("cascade_model_version", {"alias": "challenger"}) == 0.0
 
 
 def test_explain_returns_labelled_contributions_of_the_champion(shadow_scorer: Any) -> None:

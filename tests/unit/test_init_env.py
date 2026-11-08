@@ -322,7 +322,8 @@ def test_volume_inspection_reports_only_what_exists(
 def test_data_volume_names_match_the_compose_file(init_env: ModuleType) -> None:
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
     expected = {f"{compose['name']}_{volume}" for volume in compose["volumes"]}
-    assert set(init_env.DATA_VOLUMES) == expected
+    assert set(init_env.DATA_VOLUMES) | set(init_env.UNTIED_VOLUMES) == expected
+    assert not set(init_env.DATA_VOLUMES) & set(init_env.UNTIED_VOLUMES)
 
 
 def test_script_runs_on_an_old_system_python() -> None:

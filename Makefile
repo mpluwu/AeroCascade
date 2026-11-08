@@ -15,6 +15,8 @@ CORE_LONG_RUNNING := kafka postgres redis minio mlflow
 CORE_INIT_JOBS := kafka-init minio-init
 COMPOSE_STREAM := docker compose --profile core --profile stream
 STREAM_LONG_RUNNING := bento processor scorer label-sink dashboard
+COMPOSE_OBSERVE := docker compose --profile core --profile observe
+OBSERVE_LONG_RUNNING := prometheus alertmanager grafana kafka-exporter
 # Long enough for a first start, which also runs MLflow's database migrations.
 UP_TIMEOUT_S ?= 300
 
@@ -101,8 +103,11 @@ up-stream: up-core ## Start core plus bento and the stream workers; exits 0 only
 		echo "make up-stream: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
 		echo "bento needs a champion in MLflow: run uv run cascade train skeleton first." >&2; exit 1; }
 
-up-observe: ## Start prometheus, grafana, alertmanager, kafka-exporter (T5.1)
-	$(call not_implemented,T5.1)
+# Images only, nothing to build. The stream profile is what these watch but is not required: a target
+# that is down shows as DOWN on the service-health board, and the other targets carry on.
+up-observe: up-core ## Start prometheus, grafana (:3001), alertmanager, kafka-exporter; exits 0 only when all are healthy
+	@$(COMPOSE_OBSERVE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(OBSERVE_LONG_RUNNING) || { \
+		echo "make up-observe: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; exit 1; }
 
 up-airflow: ## Start airflow (T5.4)
 	$(call not_implemented,T5.4)

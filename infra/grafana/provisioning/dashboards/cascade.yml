@@ -1,0 +1,15 @@
+# The three Cascade boards are files in git: the UI cannot save over them, and a restart reloads
+# them, so what the demo shows is always what is committed.
+apiVersion: 1
+
+providers:
+  - name: cascade
+    folder: Cascade
+    folderUid: cascade
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

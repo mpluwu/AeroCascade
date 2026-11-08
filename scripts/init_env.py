@@ -37,12 +37,19 @@ _TIED_TO: dict[str, str] = {
     "AWS_ACCESS_KEY_ID": "MINIO_ROOT_USER",
     "AWS_SECRET_ACCESS_KEY": "MINIO_ROOT_PASSWORD",
 }
-# Named by compose as <project>_<volume>; a test keeps this list equal to docker-compose.yml.
+# Named by compose as <project>_<volume>; a test keeps the two lists together equal to the volumes
+# of docker-compose.yml. Grafana writes its admin password into its database on the first start
+# only, so grafana-data is tied to the secrets as well. Prometheus and Alertmanager hold none.
 DATA_VOLUMES = (
     "cascade_postgres-data",
     "cascade_kafka-data",
     "cascade_minio-data",
     "cascade_redis-data",
+    "cascade_grafana-data",
+)
+UNTIED_VOLUMES = (
+    "cascade_prometheus-data",
+    "cascade_alertmanager-data",
 )
 _DOCKER_TIMEOUT_S = 10
 

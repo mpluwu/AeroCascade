@@ -399,10 +399,10 @@ health:
 | label-sink | stream | app image `[stream]` | — | kafka, postgres |
 | monitor | stream | app image `[monitor]` | 8003 (webhook, metrics) | postgres, mlflow, minio |
 | dashboard | stream | app image `[dashboard]` | 8501 | postgres, bento, redis |
-| prometheus | observe | prom/prometheus | 9090 | — |
-| grafana | observe | grafana/grafana | 3001 | prometheus, postgres |
-| alertmanager | observe | prom/alertmanager | 9094 | monitor |
-| kafka-exporter | observe | danielqsj/kafka-exporter | 9308 | kafka |
+| prometheus | observe | prom/prometheus:v3.15.1 | 9090 | — |
+| grafana | observe | grafana/grafana:13.2.5 (not `-slim`: it lacks the Prometheus and PostgreSQL datasources) | 3001 | prometheus, postgres |
+| alertmanager | observe | prom/alertmanager:v0.34.2 | 9094 (9093 inside) | monitor (webhook; no start order) |
+| kafka-exporter | observe | danielqsj/kafka-exporter:v1.11.0 | 9308 | kafka |
 | airflow | airflow | `infra/docker/airflow.Dockerfile` | 8080 | postgres |
 | kafka-ui | tools | kafbat/kafka-ui | 8085 | kafka |
 | live-metar, live-nas | live (P1) | app image `[ingest,stream]` | — | kafka, redis, postgres |

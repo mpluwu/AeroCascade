@@ -1,0 +1,33 @@
+# Grafana datasources (chapter 07 section 3), provisioned at start; the UIDs are what the boards in
+# infra/grafana/dashboards/ refer to. Grafana expands ${VAR} from its own environment, which compose
+# fills from .env, so no credential is written here.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: cascade-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s          # the scrape interval, so $__rate_interval never drops below it
+      httpMethod: POST
+
+  # The read-only role: SELECT on the cascade schema only (infra/sql/002_readonly_user.sh).
+  - name: Cascade Postgres
+    uid: cascade-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: ${POSTGRES_READONLY_USER}
+    editable: false
+    jsonData:
+      database: cascade
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: ${POSTGRES_READONLY_PASSWORD}

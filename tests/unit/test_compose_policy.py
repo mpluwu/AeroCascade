@@ -23,7 +23,15 @@ COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 SQL_DIR = REPO_ROOT / "infra" / "sql"
 DOCKER_DIR = REPO_ROOT / "infra" / "docker"
 INIT_JOBS = {"kafka-init", "minio-init"}
-NAMED_VOLUMES = {"kafka-data", "postgres-data", "redis-data", "minio-data"}
+NAMED_VOLUMES = {
+    "kafka-data",
+    "postgres-data",
+    "redis-data",
+    "minio-data",
+    "prometheus-data",
+    "alertmanager-data",
+    "grafana-data",
+}
 # A value is a reference, never a literal, wherever a key holds one of these words.
 SECRET_KEY_PARTS = ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
@@ -162,9 +170,17 @@ def test_every_published_port_is_bound_to_loopback() -> None:
             assert port.startswith("127.0.0.1:"), f"{name} publishes {port} beyond localhost"
 
 
+def host_port(mapping: str) -> str:
+    """The host side of ``127.0.0.1:HOST:CONTAINER``; a ``${VAR:-N}`` host port counts as N."""
+    match = re.fullmatch(r"127\.0\.0\.1:(?:\$\{\w+:-(\d+)\}|(\d+)):\d+", mapping)
+    assert match is not None, mapping
+    return match.group(1) or match.group(2)
+
+
 def test_published_ports_match_the_spec_table() -> None:
+    # Chapter 01 section 7 lists host ports; Grafana (3000) and Alertmanager (9093) differ inside.
     published = {
-        name: sorted(port.rsplit(":", 1)[1] for port in spec.get("ports", []))
+        name: sorted(host_port(port) for port in spec.get("ports", []))
         for name, spec in services().items()
     }
     assert published == {
@@ -180,6 +196,10 @@ def test_published_ports_match_the_spec_table() -> None:
         "scorer": ["8002"],
         "label-sink": [],
         "dashboard": ["8501"],
+        "prometheus": ["9090"],
+        "alertmanager": ["9094"],
+        "grafana": ["3001"],
+        "kafka-exporter": ["9308"],
     }
 
 
@@ -313,6 +333,8 @@ IMAGE_VOLUME_PATHS = {
     "redis": {"/data"},
     "minio": {"/bitnami/minio/data", "/certs"},
     "minio-init": {"/bitnami/minio/data", "/certs"},
+    "prometheus": {"/prometheus"},
+    "alertmanager": {"/alertmanager"},
 }
 
 
@@ -358,6 +380,9 @@ def test_every_stateful_service_uses_its_named_volume() -> None:
     assert "postgres-data" in mounts["postgres"]
     assert "redis-data" in mounts["redis"]
     assert "minio-data" in mounts["minio"]
+    assert "prometheus-data" in mounts["prometheus"]
+    assert "alertmanager-data" in mounts["alertmanager"]
+    assert "grafana-data" in mounts["grafana"]
 
 
 def test_mlflow_starts_after_its_backends() -> None:

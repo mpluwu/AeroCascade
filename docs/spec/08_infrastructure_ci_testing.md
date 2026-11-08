@@ -132,7 +132,7 @@ features | train | evaluate | registry | replay | stream | live | monitor | repo
 |---|---|---|
 | core | kafka, postgres, redis, minio, mlflow | about 1.6 GiB at idle (measured below) |
 | + stream | bento, processor, scorer, label-sink, monitor, dashboard | +1.5–2 GB |
-| + observe | prometheus, grafana, alertmanager, kafka-exporter | +0.6 GB |
+| + observe | prometheus, grafana, alertmanager, kafka-exporter | about 0.4 GiB (measured 2026-11-08: grafana 309 MiB, prometheus 52 MiB, alertmanager 25 MiB, kafka-exporter 10 MiB) |
 | + airflow | airflow standalone | +1.5–2 GB (Airflow asks for ≥ 4 GB on its own docs; keep it optional) |
 Core, measured 2026-11-05 with `docker stats --no-stream` on a stack idle for 7 hours with no data
 loaded: kafka 922 MiB, mlflow 629 MiB, minio 89 MiB, postgres 31 MiB, redis 4 MiB; about 1.6 GiB in

@@ -1,0 +1,47 @@
+# Prometheus for the observe profile (chapter 07 sections 2 and 5). Mounted read-only at
+# /etc/prometheus; tests/unit/test_observe_config.py keeps the targets in line with the compose
+# services and the metrics ports in configs/default.yaml.
+#
+# A 5 s scrape keeps the boards readable during a replay: at 300x one scrape is 25 simulated minutes.
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 5s
+  external_labels:
+    project: cascade
+
+# The alert rules of chapter 07 section 5 that Prometheus evaluates (T5.3). An empty match is fine.
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # BentoML's own request metrics plus cascade_model_*, cascade_missing_features_total (stream profile).
+  - job_name: bento
+    static_configs:
+      - targets: ["bento:3000"]
+
+  - job_name: processor
+    static_configs:
+      - targets: ["processor:8001"]
+
+  - job_name: scorer
+    static_configs:
+      - targets: ["scorer:8002"]
+
+  # kafka_consumergroup_lag and friends; only the cascade-* consumer groups (see docker-compose.yml).
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

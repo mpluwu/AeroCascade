@@ -25,6 +25,7 @@
 | `cascade_score_errors_total` / `cascade_dlq_total` | counter | reason | scorer, all |
 | `cascade_scorer_paused` / `cascade_scorer_buffered_batches` | gauge | — | scorer (outage handling) |
 | `cascade_model_load_failures_total` | counter | alias | bento |
+| `cascade_model_version` | gauge | alias | bento (registry version in memory, 0 = none; T5.1) |
 | `cascade_missing_features_total` | counter | feature | bento |
 | `kafka_consumergroup_lag` | gauge | consumergroup, topic | kafka-exporter |
 

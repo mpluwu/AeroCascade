@@ -61,7 +61,7 @@ class ServiceMetrics:
     """The service's own metrics (07 §2); one set per process, created in the worker."""
 
     def __init__(self) -> None:
-        from prometheus_client import Counter
+        from prometheus_client import Counter, Gauge
 
         self.load_failures = Counter(
             "cascade_model_load_failures_total", "Failed model loads", ["alias"]
@@ -73,6 +73,19 @@ class ServiceMetrics:
             "cascade_shadow_failures_total", "Batches the challenger could not score"
         )
         self.what_if = Counter("cascade_what_if_total", "What-if requests", ["outcome"])
+        # The version number as the value, 0 when nothing is loaded: one series per alias, so a
+        # promotion changes a value instead of adding a series. livemax drops a dead worker's value.
+        self.model_version = Gauge(
+            "cascade_model_version",
+            "Registry version loaded per alias, 0 if none",
+            ["alias"],
+            multiprocess_mode="livemax",
+        )
+
+    def set_model_version(self, alias: str, version: str | None) -> None:
+        """Record what an alias holds now; a version that is not a number counts as loaded, -1."""
+        value = 0.0 if version is None else float(version) if version.isdigit() else -1.0
+        self.model_version.labels(alias).set(value)
 
 
 @lru_cache(maxsize=1)
@@ -85,9 +98,16 @@ def build_model_manager() -> ModelManager:
     """Create the manager from the config and load the models; tests replace this function."""
     metrics = service_metrics()
     manager = ModelManager.from_settings(
-        get_settings(), on_failure=lambda alias: metrics.load_failures.labels(alias).inc()
+        get_settings(),
+        on_failure=lambda alias: metrics.load_failures.labels(alias).inc(),
+        on_change=metrics.set_model_version,
     )
     manager.refresh()
+    # An alias that has never been loaded hears no change, so it would have no series at all and
+    # the board would show "No data" instead of "none".
+    for alias in manager.aliases:
+        if manager.find(alias) is None:
+            metrics.set_model_version(alias, None)
     return manager
 
 

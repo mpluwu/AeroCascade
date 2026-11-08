@@ -106,6 +106,26 @@ ended, rebuilds from the run's start offset and publishes only what it had not c
 | Scorer | `http://localhost:8002/metrics`, `/healthz` | Prometheus format; pauses instead of dropping when BentoML or Postgres is away |
 | OCC dashboard | `http://localhost:8501` | network map, at-risk flights with factors, rotation chain, model and data health, what-if; reads Postgres as the read-only user and Feast through BentoML |
 
+### Metrics, boards and alerts (observe profile)
+
+```bash
+make up-observe    # prometheus, grafana, alertmanager, kafka-exporter on top of core (images only)
+```
+
+| Service | Address (localhost only) | Notes |
+|---|---|---|
+| Grafana | `http://localhost:3001` | user `admin`, password `GRAFANA_ADMIN_PASSWORD` in `.env`; folder *Cascade*: Service health, Stream, Model quality & drift |
+| Prometheus | `http://localhost:9090` | scrapes bento, processor, scorer, kafka-exporter and alertmanager every 5 s; 7 days kept |
+| Alertmanager | `http://localhost:9094` | every alert goes to the monitor service's webhook (`monitor:8003/alertmanager`) |
+| kafka-exporter | `http://localhost:9308/metrics` | consumer lag of the `cascade-*` groups |
+
+The boards are files in [`infra/grafana/dashboards/`](infra/grafana/dashboards/) and the UI cannot
+save over them: to change one, edit it in Grafana, export its JSON (Share, Export) and replace the
+file. Grafana reads Postgres as the read-only role. The model-quality board shows windows of
+*simulated* time, so it is keyed on the `Sim run` selector, not on Grafana's wall-clock time picker.
+Grafana keeps its admin password in `grafana-data` from the first start on; changing
+`GRAFANA_ADMIN_PASSWORD` later does not change it (`grafana cli admin reset-admin-password` does).
+
 ### Full window (Phase 2 and later)
 
 The full window (`scope.data_start` to `scope.data_end`) is a DVC pipeline (`dvc.yaml`); each step

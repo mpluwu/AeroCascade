@@ -12,6 +12,9 @@ stops when the challenger is promoted or withdrawn.
 
 ``start_polling`` calls ``refresh`` every ``serving.alias_poll_s`` seconds on a daemon thread: the
 hot reload of chapter 06 §4.
+
+``on_change`` hears every swap and drop as ``(alias, version or None)``, which is how the service
+keeps its ``cascade_model_version`` gauge equal to what is really in memory (chapter 07 §3).
 """
 
 from __future__ import annotations
@@ -77,12 +80,14 @@ class ModelManager:
         resolve: ResolveVersion,
         load: LoadVersion,
         on_failure: Callable[[str], None] | None = None,
+        on_change: Callable[[str, str | None], None] | None = None,
     ) -> None:
         self.name = name
         self.aliases = tuple(aliases)
         self._resolve = resolve
         self._load = load
         self._on_failure = on_failure
+        self._on_change = on_change
         self._models: dict[str, LoadedModel] = {}
         self._lock = threading.Lock()
         self._refreshing = threading.Lock()
@@ -91,7 +96,10 @@ class ModelManager:
 
     @classmethod
     def from_settings(
-        cls, settings: Settings, on_failure: Callable[[str], None] | None = None
+        cls,
+        settings: Settings,
+        on_failure: Callable[[str], None] | None = None,
+        on_change: Callable[[str, str | None], None] | None = None,
     ) -> ModelManager:
         """Build a manager that reads the MLflow registry named in the config.
 
@@ -124,7 +132,7 @@ class ModelManager:
         aliases = [registry.champion_alias]
         if settings.scorer.shadow:
             aliases.append(registry.challenger_alias)
-        return cls(registry.model_name, aliases, resolve, load, on_failure)
+        return cls(registry.model_name, aliases, resolve, load, on_failure, on_change)
 
     def get(self, alias: str) -> LoadedModel:
         """Return the model loaded for an alias."""
@@ -162,6 +170,7 @@ class ModelManager:
                                 del self._models[alias]
                             changed = True
                             log.info("serving.model_unloaded", alias=alias, version=current.version)
+                            self._changed(alias, None)
                         continue
                     version, _ = target
                     if current is not None and current.version == version:
@@ -177,7 +186,17 @@ class ModelManager:
                     self._models[alias] = model
                 changed = True
                 log.info("serving.model_loaded", alias=alias, version=version)
+                self._changed(alias, version)
         return changed
+
+    def _changed(self, alias: str, version: str | None) -> None:
+        """Tell ``on_change``; a failing listener is logged, never allowed to stop a refresh."""
+        if self._on_change is None:
+            return
+        try:
+            self._on_change(alias, version)
+        except Exception as error:
+            log.error("serving.on_change_failed", alias=alias, error=str(error)[:500])
 
     def start_polling(self, interval_s: float) -> threading.Thread:
         """Refresh every ``interval_s`` seconds on a daemon thread until ``stop_polling``."""
