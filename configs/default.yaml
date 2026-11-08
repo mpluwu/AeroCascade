@@ -161,6 +161,9 @@ scorer:
   max_retries: 3
   retry_backoff_s: 0.5         # wait before retry n is retry_backoff_s * 2^n
   request_timeout_s: 10
+  pause_after_failed_batches: 1   # BentoML failing: batches dead-lettered before pausing and holding, minus one
+  max_buffered_batches: 10     # Postgres down: keep this many scored batches in memory, then pause
+  pause_probe_s: 5             # while paused, try the held batch or the buffer again this often
 
 stream:                        # worker loops (chapter 06); operational only, so not in the config hash
   processor_metrics_port: 8001

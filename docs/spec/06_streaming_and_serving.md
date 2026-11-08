@@ -34,7 +34,12 @@ class ScoringRequest(BaseModel):
   `/score` with httpx (keep-alive, timeout, `scorer.max_retries` with backoff).
 - Writes `predictions.v1` and `cascade.predictions` (batched insert, `ON CONFLICT DO NOTHING`).
   Shadow results become extra rows with `is_shadow = true`.
-- Persistent failures go to `dlq.v1` with the error and payload. Metrics on :8002.
+- Persistent failures go to `dlq.v1` with the error and payload. Metrics and `/healthz` on :8002.
+- After `scorer.pause_after_failed_batches` (default 1) batches in a row fail every retry, the
+  scorer pauses consumption and holds the batch, retrying every `scorer.pause_probe_s`; a held batch
+  that still fails while BentoML's `/readyz` answers is dead-lettered and consumption resumes.
+- When Postgres is unreachable, scored batches wait in memory (up to `scorer.max_buffered_batches`),
+  then consumption pauses; offsets are committed only once the buffer is empty.
 
 ## 3. Label sink — `cascade stream label-sink`
 Consumes `replay.events.v1` (group `cascade-label-sink`):
@@ -166,8 +171,8 @@ CREATE TABLE IF NOT EXISTS cascade.live_metar (
 | Failure | Behaviour |
 |---|---|
 | Kafka unavailable | services retry with backoff; `/readyz` false; no data loss (offsets not committed) |
-| BentoML down or slow | scorer retries, then DLQ; consumer pauses when the DLQ rate exceeds a threshold |
-| Postgres down | scorer buffers up to 10 batches, then pauses consumption |
+| BentoML down or slow | scorer retries, then holds the batch and pauses consumption until it scores (earlier failed batches, if `pause_after_failed_batches` > 1, go to the DLQ); a batch that fails while the service is ready goes to the DLQ |
+| Postgres down | scorer buffers up to `max_buffered_batches` (10) scored batches, then pauses consumption; nothing is committed until they are written |
 | Malformed event / failed schema validation | DLQ with reason; processing continues |
 | Model load failure | keep previous model; alert metric |
 | Stale or missing METAR | weather features NaN; data-quality metric and alert (chapter 07) |

@@ -467,3 +467,22 @@ def test_health_server_serves_metrics_and_a_heartbeat_based_healthz(
         assert get(port, "/nope")[0] == 404
     finally:
         server.shutdown()
+
+
+def test_a_failed_run_lookup_keeps_the_current_run_going() -> None:
+    def broken() -> SimRun | None:
+        raise ConnectionError("postgres is restarting")
+
+    bus = FakeBus()
+    run_loop = RunLoop(
+        load_settings(stream={"run_poll_s": 1e-9}),
+        sim_run(),
+        FakeConsumer(messages(run_events()), OFFSET),
+        bus,
+        ListPusher(),
+        ProcessorMetrics.create(CollectorRegistry()),
+        None,
+        refresh=broken,
+    )
+    assert run_loop.process() == FINISHED_RUN
+    assert {r.flight_id for r in bus.requests()} == {"L1", "L2", "L3"}

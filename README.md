@@ -101,7 +101,7 @@ ended, rebuilds from the run's start offset and publishes only what it had not c
 |---|---|---|
 | BentoML | `http://localhost:3000` | `POST /score`, `POST /model_info`, `/readyz` |
 | Processor | `http://localhost:8001/metrics`, `/healthz` | Prometheus format; healthz from the loop's heartbeat |
-| Scorer metrics | `http://localhost:8002/metrics` | Prometheus format |
+| Scorer | `http://localhost:8002/metrics`, `/healthz` | Prometheus format; pauses instead of dropping when BentoML or Postgres is away |
 | OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
 
 ### Full window (Phase 2 and later)

@@ -23,6 +23,7 @@
 | `cascade_score_request_seconds` | histogram | — | scorer (round trip to BentoML) |
 | `cascade_predictions_total` | counter | alias, is_shadow | scorer |
 | `cascade_score_errors_total` / `cascade_dlq_total` | counter | reason | scorer, all |
+| `cascade_scorer_paused` / `cascade_scorer_buffered_batches` | gauge | — | scorer (outage handling) |
 | `cascade_model_load_failures_total` | counter | alias | bento |
 | `cascade_missing_features_total` | counter | feature | bento |
 | `kafka_consumergroup_lag` | gauge | consumergroup, topic | kafka-exporter |

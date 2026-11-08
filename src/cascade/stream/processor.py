@@ -347,7 +347,7 @@ class RunLoop:
             self.heartbeat()
             if self.clock() >= next_check:
                 next_check = self.clock() + stream.run_poll_s
-                newest = self.refresh()
+                newest = self._refresh()
                 if newest is not None and newest.sim_run_id != self.run.sim_run_id:
                     log.warning(
                         "processor.run_superseded",
@@ -372,6 +372,14 @@ class RunLoop:
                 pending = 0
         log.info("processor.run_done", sim_run_id=self.run.sim_run_id, **self.core.counts)
         return FINISHED_RUN
+
+    def _refresh(self) -> SimRun | None:
+        """Read the newest run row; Postgres being away for a moment must not stop the run."""
+        try:
+            return self.refresh()
+        except Exception as error:
+            log.warning("processor.run_refresh_failed", error=str(error)[:300])
+            return None
 
     def _replaying(self, message: Any) -> bool:
         return int(message.offset() or 0) < self.resume_from
@@ -497,7 +505,12 @@ def run_processor(settings: Settings) -> None:  # pragma: no cover - exercised b
 
     while True:
         touch_heartbeat()
-        latest = newest()
+        try:
+            latest = newest()
+        except Exception as error:
+            log.warning("processor.run_lookup_failed", error=str(error)[:300])
+            time.sleep(stream.run_poll_s)
+            continue
         if latest is None or latest.start_offset is None or latest.sim_run_id in finished_here:
             time.sleep(stream.run_poll_s)
             continue

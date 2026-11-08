@@ -370,6 +370,9 @@ class ScorerSettings(_Section):
     max_retries: int
     retry_backoff_s: float = Field(ge=0)
     request_timeout_s: float = Field(gt=0)
+    pause_after_failed_batches: int = Field(gt=0)
+    max_buffered_batches: int = Field(gt=0)
+    pause_probe_s: float = Field(gt=0)
 
 
 class StreamSettings(_Section):
@@ -741,7 +744,14 @@ class Settings(BaseSettings):
                 "project": {"name", "data_dir", "reports_dir", "log_level", "log_max_depth"},
                 "features": {"backfill_workers"},
                 "kafka": {"bootstrap_servers", "replication_factor", "admin_timeout_s"},
-                "scorer": {"bento_url", "retry_backoff_s", "request_timeout_s"},
+                "scorer": {
+                    "bento_url",
+                    "retry_backoff_s",
+                    "request_timeout_s",
+                    "pause_after_failed_batches",
+                    "max_buffered_batches",
+                    "pause_probe_s",
+                },
                 "dashboard": {"refresh_seconds"},
                 "http": True,
                 "live": True,
