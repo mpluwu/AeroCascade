@@ -298,6 +298,9 @@ scorer:
   max_buffered_batches: 10     # Postgres down: keep this many scored batches in memory, then pause
   pause_probe_s: 5             # while paused, try the held batch or the buffer again this often
 
+serving:                       # BentoML service (chapter 06 §4); operational only, so not in the config hash
+  alias_poll_s: 60             # how often the model manager asks MLflow where the aliases point
+
 stream:                        # worker loops (chapter 06); operational only, so not in the config hash
   processor_metrics_port: 8001
   scorer_metrics_port: 8002

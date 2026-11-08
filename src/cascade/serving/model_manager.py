@@ -6,8 +6,12 @@ not by the alias, so the record of what was loaded cannot change under a concurr
 
 ``refresh`` loads a changed alias in full before it swaps the reference under a lock, so a request
 sees either the old model or the new one, never a half-loaded one. A failed load keeps the old model
-and is counted (chapter 06 section 4). v0 serves the champion only; the 60-second poll and the
-challenger arrive with T4.4.
+and is counted (chapter 06 section 4). An alias that does not exist, which is the normal state of
+``challenger`` between retrainings, is not a failure: its model is unloaded, so shadow scoring
+stops when the challenger is promoted or withdrawn.
+
+``start_polling`` calls ``refresh`` every ``serving.alias_poll_s`` seconds on a daemon thread: the
+hot reload of chapter 06 §4.
 """
 
 from __future__ import annotations
@@ -52,27 +56,47 @@ class LoadedModel:
         return str(self.schema["schema_hash"])
 
 
-ResolveVersion = Callable[[str], tuple[str, str | None]]
+# ``resolve`` returns (version, run id), or ``None`` when the alias does not exist.
+ResolveVersion = Callable[[str], tuple[str, str | None] | None]
 LoadVersion = Callable[[str, str], LoadedModel]
+
+
+def _missing_alias(error: Exception) -> bool:
+    """Whether MLflow said the alias does not exist (3.18: INVALID_PARAMETER_VALUE, "not found")."""
+    text = str(error)
+    return "alias" in text and "not found" in text
 
 
 class ModelManager:
     """Holds the loaded model per alias; ``resolve`` and ``load`` are injectable for tests."""
 
     def __init__(
-        self, name: str, aliases: Sequence[str], resolve: ResolveVersion, load: LoadVersion
+        self,
+        name: str,
+        aliases: Sequence[str],
+        resolve: ResolveVersion,
+        load: LoadVersion,
+        on_failure: Callable[[str], None] | None = None,
     ) -> None:
         self.name = name
         self.aliases = tuple(aliases)
         self._resolve = resolve
         self._load = load
+        self._on_failure = on_failure
         self._models: dict[str, LoadedModel] = {}
         self._lock = threading.Lock()
+        self._refreshing = threading.Lock()
+        self._stop = threading.Event()
         self.load_failures = 0
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> ModelManager:
-        """Build a manager that reads the MLflow registry named in the config."""
+    def from_settings(
+        cls, settings: Settings, on_failure: Callable[[str], None] | None = None
+    ) -> ModelManager:
+        """Build a manager that reads the MLflow registry named in the config.
+
+        The challenger is followed only when ``scorer.shadow`` is on, since nothing else uses it.
+        """
         import mlflow
         from mlflow.tracking import MlflowClient
 
@@ -80,27 +104,39 @@ class ModelManager:
         client = MlflowClient(tracking_uri=settings.mlflow.tracking_uri)
         mlflow.set_tracking_uri(settings.mlflow.tracking_uri)
 
-        def resolve(alias: str) -> tuple[str, str | None]:
-            version = client.get_model_version_by_alias(registry.model_name, alias)
+        def resolve(alias: str) -> tuple[str, str | None] | None:
+            try:
+                version = client.get_model_version_by_alias(registry.model_name, alias)
+            except Exception as error:
+                if _missing_alias(error):
+                    return None
+                raise
             return str(version.version), version.run_id
 
         def load(alias: str, version: str) -> LoadedModel:
             model = mlflow.pyfunc.load_model(f"models:/{registry.model_name}/{version}")
             schema = model.unwrap_python_model().parts.schema
-            _, run_id = resolve(alias)
+            run_id = client.get_model_version(registry.model_name, version).run_id
             return LoadedModel(
                 registry.model_name, alias, version, run_id, schema, model, utc_now()
             )
 
-        return cls(registry.model_name, [registry.champion_alias], resolve, load)
+        aliases = [registry.champion_alias]
+        if settings.scorer.shadow:
+            aliases.append(registry.challenger_alias)
+        return cls(registry.model_name, aliases, resolve, load, on_failure)
 
     def get(self, alias: str) -> LoadedModel:
         """Return the model loaded for an alias."""
-        with self._lock:
-            model = self._models.get(alias)
+        model = self.find(alias)
         if model is None:
             raise ModelNotLoadedError(f"no model loaded for alias {alias!r}")
         return model
+
+    def find(self, alias: str) -> LoadedModel | None:
+        """Return the model loaded for an alias, or ``None``."""
+        with self._lock:
+            return self._models.get(alias)
 
     def loaded(self) -> list[LoadedModel]:
         """Return every loaded model, in alias order."""
@@ -108,25 +144,52 @@ class ModelManager:
             return [self._models[alias] for alias in self.aliases if alias in self._models]
 
     def refresh(self) -> bool:
-        """Load any alias whose version changed; return whether anything was swapped.
+        """Load any alias whose version changed; return whether anything was swapped or dropped.
 
         Each alias is handled on its own, so one failing load cannot stop another alias from
-        updating. A failure is logged and counted and leaves the previous model in place.
+        updating. A failure is logged and counted and leaves the previous model in place. Two
+        refreshes never run at once (the poller and a startup call), so a version loads once.
         """
-        swapped = False
-        for alias in self.aliases:
-            try:
-                version, _ = self._resolve(alias)
-                current = self._models.get(alias)
-                if current is not None and current.version == version:
+        changed = False
+        with self._refreshing:
+            for alias in self.aliases:
+                try:
+                    target = self._resolve(alias)
+                    current = self.find(alias)
+                    if target is None:
+                        if current is not None:
+                            with self._lock:
+                                del self._models[alias]
+                            changed = True
+                            log.info("serving.model_unloaded", alias=alias, version=current.version)
+                        continue
+                    version, _ = target
+                    if current is not None and current.version == version:
+                        continue
+                    model = self._load(alias, version)
+                except Exception as error:
+                    self.load_failures += 1
+                    if self._on_failure is not None:
+                        self._on_failure(alias)
+                    log.error("serving.model_load_failed", alias=alias, error=str(error)[:500])
                     continue
-                model = self._load(alias, version)
-            except Exception as error:
-                self.load_failures += 1
-                log.error("serving.model_load_failed", alias=alias, error=str(error))
-                continue
-            with self._lock:
-                self._models[alias] = model
-            swapped = True
-            log.info("serving.model_loaded", alias=alias, version=version)
-        return swapped
+                with self._lock:
+                    self._models[alias] = model
+                changed = True
+                log.info("serving.model_loaded", alias=alias, version=version)
+        return changed
+
+    def start_polling(self, interval_s: float) -> threading.Thread:
+        """Refresh every ``interval_s`` seconds on a daemon thread until ``stop_polling``."""
+
+        def loop() -> None:
+            while not self._stop.wait(interval_s):
+                self.refresh()
+
+        thread = threading.Thread(target=loop, name="alias-poller", daemon=True)
+        thread.start()
+        return thread
+
+    def stop_polling(self) -> None:
+        """Ask the polling thread to end after its current wait."""
+        self._stop.set()

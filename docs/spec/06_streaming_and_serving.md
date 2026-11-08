@@ -77,9 +77,13 @@ BentoML provides `/healthz`, `/livez`, `/readyz` and `/metrics`.
   p_del15, delay_q50_min, delay_q90_min}`.
 - `Explanation`: `flight_id, base_value, contributions: [{feature, value, contribution}]`.
 - `WhatIfRequest`: `mode (sim|live), carrier, origin, dest, sched_dep_local, sched_block_min,
-  inbound: {status, dep_delay_min?, arr_delay_min?, sched_arr_utc?}?, as_of?`.
-- `WhatIfResponse`: score fields + `features_used` + `partial_features` (names that were NaN,
-  e.g. congestion in live mode).
+  inbound: {status, dep_delay_min?, arr_delay_min?, sched_arr_utc?, sched_dep_utc?}?, as_of?`.
+  In sim mode `as_of` defaults to the latest pushed airport state (the sim clock rounded down to
+  `feast.push_interval_min`); the horizon must lie in `[0, scoring_window_min]`, else 422.
+- `WhatIfResponse`: score fields + `as_of`, `state_as_of` (per airport), `horizon_min`,
+  `features_used` + `partial_features` (names that were NaN, e.g. congestion in live mode).
+- `Explanation` also carries a plain-language `label` per contribution
+  (`cascade.features.labels`), the `model_version` and `space: log_odds`.
 
 **Rules**
 - Schema version mismatch → HTTP 422. Unknown category → NaN. Missing features → NaN and
@@ -97,7 +101,8 @@ BentoML provides `/healthz`, `/livez`, `/readyz` and `/metrics`.
 - **Packaging:** `bentoml.images.Image(python_version="3.11")` with the `[serve]` extra;
   `bentoml build` + `bentoml containerize` (needs docker buildx). Fallback
   the app image built with `EXTRAS=serve` (`cascade-app:serve`, T1.8) running
-  `bentoml serve cascade.serving.service:CascadeScorer --port 3000`.
+  `bentoml serve cascade.serving.service:CascadeScorer --port 3000`. In use since T1.8: it installs
+  from `uv.lock`; the BentoML image route is a decision for the team (project notes).
 - Models load from the registry at runtime (ADR-011), so the container needs MLflow and MinIO
   connection settings via env.
 

@@ -217,12 +217,20 @@ services:
     restart: unless-stopped
     command: ["bentoml", "serve", "cascade.serving.service:CascadeScorer", "--host", "0.0.0.0", "--port", "3000"]
     ports: ["127.0.0.1:3000:3000"]
+    # /what_if reads airport state and statistics from Feast (registry applied on the host) and the
+    # airports' time zones from the reference; both read-only.
+    volumes:
+      - ./data/feast:/app/data/feast:ro
+      - ./data/reference:/app/data/reference:ro
     environment:
       # Models load through the registry alias (ADR-011). Artifacts come through the MLflow server,
       # which proxies MinIO, so this container needs no storage credentials.
       CASCADE__MLFLOW__TRACKING_URI: http://mlflow:5000
+      CASCADE__REDIS__HOST: redis
     depends_on:
       mlflow:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       # Ready means the champion is loaded: the service raises at startup if it cannot load one.

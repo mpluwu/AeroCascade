@@ -7,8 +7,9 @@ older or newer schema fails loudly on the version check instead of shifting ever
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 FeatureValue = float | int | str | None
 
@@ -68,3 +69,75 @@ class ModelInfo(BaseModel):
     model_name: str
     models: list[LoadedModelInfo]
     load_failures: int
+
+
+class Contribution(BaseModel):
+    """One feature's share of a score, in log-odds before calibration."""
+
+    feature: str
+    label: str
+    value: FeatureValue
+    contribution: float
+
+
+class Explanation(BaseModel):
+    """Why the champion gave a score: base log-odds plus the largest contributions.
+
+    Contributions are LightGBM's SHAP values in log-odds, before the isotonic calibration. That
+    calibration is non-decreasing, so a positive contribution always pushes the probability up, but
+    the sizes are not percentage points (docs/model_card.md).
+    """
+
+    flight_id: str
+    base_value: float
+    contributions: list[Contribution]
+    model_version: str
+    space: str = "log_odds"
+
+
+InboundStatus = Literal["none", "scheduled", "departed", "arrived"]
+
+
+class InboundLeg(BaseModel):
+    """The aircraft's previous leg, as far as it is known at ``as_of``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: InboundStatus
+    sched_arr_utc: AwareDatetime | None = None
+    sched_dep_utc: AwareDatetime | None = None
+    dep_delay_min: float | None = None
+    arr_delay_min: float | None = None
+
+
+class WhatIfRequest(BaseModel):
+    """A hypothetical flight to score against the airport state of the sim (or live) clock."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["sim", "live"] = "sim"
+    carrier: str = Field(pattern=r"^[A-Z0-9]{2}$")
+    origin: str = Field(pattern=r"^[A-Z0-9]{3}$")
+    dest: str = Field(pattern=r"^[A-Z0-9]{3}$")
+    sched_dep_local: datetime
+    sched_block_min: float = Field(gt=0, le=1440)
+    inbound: InboundLeg | None = None
+    as_of: AwareDatetime | None = None
+
+
+class WhatIfResponse(BaseModel):
+    """The champion's score of a what-if flight, with what went into it."""
+
+    p_del15: float = Field(ge=0.0, le=1.0)
+    delay_q50_min: float
+    delay_q90_min: float
+    model_name: str
+    model_version: str
+    model_alias: str
+    feature_schema_version: str
+    served_at: datetime
+    as_of: datetime
+    state_as_of: dict[str, datetime | None]
+    horizon_min: int
+    features_used: dict[str, FeatureValue]
+    partial_features: list[str]

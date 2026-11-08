@@ -174,3 +174,256 @@ def test_a_failed_load_keeps_the_old_model_and_is_counted() -> None:
 def test_asking_for_an_alias_that_is_not_loaded_raises() -> None:
     with pytest.raises(ModelNotLoadedError):
         manager(["1"]).get("champion")
+
+
+# --- Shadow, explain, what-if, hot reload (T4.4) -------------------------------------------------
+
+
+class ExplainingModel(FakeModel):
+    """A fake pyfunc whose python model explains with fixed contributions."""
+
+    def unwrap_python_model(self) -> Any:
+        model = self
+
+        class Inner:
+            def explain(self, frame: pd.DataFrame, top_k: int) -> list[dict[str, Any]]:
+                model.frames.append(frame)
+                items = [
+                    {"feature": "prop_delay_est_min", "value": 50.0, "contribution": 1.2},
+                    {"feature": "o_vis_sm", "value": None, "contribution": -0.3},
+                    {"feature": "origin", "value": "SFO", "contribution": 0.1},
+                ]
+                return [{"base_log_odds": -1.5, "contributions": items[:top_k]}]
+
+        return Inner()
+
+
+class Doubling(FakeModel):
+    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
+        scores = super().predict(frame)
+        return scores.assign(p_del15=(scores["p_del15"] * 2).clip(0, 1))
+
+
+class Broken(FakeModel):
+    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
+        raise RuntimeError("challenger cannot score")
+
+
+def two_models(challenger: Any = None, challenger_version: str | None = "8") -> ModelManager:
+    def resolve(alias: str) -> tuple[str, str | None] | None:
+        if alias == "challenger":
+            return None if challenger_version is None else (challenger_version, "run")
+        return "7", "run"
+
+    def load(alias: str, version: str) -> LoadedModel:
+        model = challenger if alias == "challenger" else ExplainingModel()
+        return LoadedModel(
+            "cascade-del15", alias, version, "run", SCHEMA, model, datetime(2026, 7, 15, tzinfo=UTC)
+        )
+
+    return ModelManager("cascade-del15", ["champion", "challenger"], resolve, load)
+
+
+@pytest.fixture
+def shadow_scorer(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def build() -> ModelManager:
+        models = two_models(Doubling())
+        models.refresh()
+        return models
+
+    monkeypatch.setattr(service_module, "build_model_manager", build)
+    return CascadeScorer.inner()
+
+
+def test_the_challenger_scores_in_shadow_without_changing_the_answer(shadow_scorer: Any) -> None:
+    [answer] = shadow_scorer.score([request("A", 20.0)])
+    assert answer.p_del15 == 0.2 and answer.model_alias == "champion"
+    assert answer.shadow is not None
+    assert (answer.shadow.model_version, answer.shadow.p_del15) == ("8", 0.4)
+
+
+def test_no_shadow_when_it_is_switched_off(shadow_scorer: Any) -> None:
+    shadow_scorer.shadow_enabled = False
+    [answer] = shadow_scorer.score([request("A")])
+    assert answer.shadow is None
+
+
+def test_a_failing_challenger_costs_only_the_shadow(monkeypatch: pytest.MonkeyPatch) -> None:
+    import prometheus_client
+
+    def build() -> ModelManager:
+        models = two_models(Broken())
+        models.refresh()
+        return models
+
+    monkeypatch.setattr(service_module, "build_model_manager", build)
+    before = prometheus_client.REGISTRY.get_sample_value("cascade_shadow_failures_total") or 0
+    [answer] = CascadeScorer.inner().score([request("A", 30.0)])
+    assert answer.p_del15 == 0.3 and answer.shadow is None
+    assert (
+        prometheus_client.REGISTRY.get_sample_value("cascade_shadow_failures_total") == before + 1
+    )
+
+
+def test_a_missing_challenger_alias_is_not_a_failure_and_unloads_it() -> None:
+    versions: dict[str, str | None] = {"challenger": "8"}
+    models = ModelManager(
+        "cascade-del15",
+        ["champion", "challenger"],
+        lambda alias: (
+            ("7", None)
+            if alias == "champion"
+            else (None if versions["challenger"] is None else (versions["challenger"] or "", None))
+        ),
+        lambda alias, version: loaded(version),
+    )
+    models.refresh()
+    assert models.find("challenger") is not None
+    versions["challenger"] = None  # promoted or withdrawn
+    assert models.refresh() is True
+    assert models.find("challenger") is None
+    assert models.load_failures == 0
+
+
+def test_polling_swaps_a_promoted_version_without_a_restart() -> None:
+    import time
+
+    versions = ["7"]
+    models = ModelManager(
+        "cascade-del15", ["champion"], lambda alias: (versions[0], None), lambda a, v: loaded(v)
+    )
+    models.refresh()
+    models.start_polling(0.01)
+    try:
+        versions[0] = "9"
+        deadline = time.monotonic() + 5
+        while models.get("champion").version != "9" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert models.get("champion").version == "9"
+    finally:
+        models.stop_polling()
+
+
+def test_load_failures_reach_the_callback_per_alias() -> None:
+    failures: list[str] = []
+
+    def load(alias: str, version: str) -> LoadedModel:
+        raise OSError("artifact store down")
+
+    models = ModelManager(
+        "cascade-del15", ["champion"], lambda alias: ("7", None), load, failures.append
+    )
+    models.refresh()
+    assert failures == ["champion"]
+
+
+def test_explain_returns_labelled_contributions_of_the_champion(shadow_scorer: Any) -> None:
+    explanation = shadow_scorer.explain(request("A"), top_k=2)
+    assert explanation.base_value == -1.5
+    assert explanation.model_version == "7"
+    assert [(c.feature, c.label) for c in explanation.contributions] == [
+        ("prop_delay_est_min", "Late inbound aircraft (propagated)"),
+        ("o_vis_sm", "Origin visibility"),
+    ]
+    assert explanation.contributions[1].value is None
+
+
+def test_explain_checks_the_schema_version(shadow_scorer: Any) -> None:
+    with pytest.raises(UnprocessableEntity):
+        shadow_scorer.explain(request("A", feature_schema_version="fs_v0"))
+
+
+def test_missing_features_are_counted_per_feature(scorer: Any) -> None:
+    import prometheus_client
+
+    partial = request("A")
+    del partial.features["d_wind_kt"]
+    before = (
+        prometheus_client.REGISTRY.get_sample_value(
+            "cascade_missing_features_total", {"feature": "d_wind_kt"}
+        )
+        or 0
+    )
+    scorer.score([partial, partial])
+    after = prometheus_client.REGISTRY.get_sample_value(
+        "cascade_missing_features_total", {"feature": "d_wind_kt"}
+    )
+    assert after == before + 2
+
+
+def test_what_if_scores_with_the_champion_and_reports_partial_features(
+    shadow_scorer: Any,
+) -> None:
+    from datetime import timedelta
+
+    from cascade.serving.schemas import WhatIfRequest
+    from cascade.serving.what_if import AirportSnapshot
+
+    as_of = datetime(2026, 7, 15, 23, 15, tzinfo=UTC)
+
+    class Source:
+        def states(self, airports: Any) -> dict[str, AirportSnapshot]:
+            return {
+                "SFO": AirportSnapshot(as_of, {"vis_sm": 0.5}),
+                "ORD": AirportSnapshot(None, {}),
+            }
+
+        def stats(self, *args: Any) -> Any:
+            from cascade.features.stats import TableStats
+
+            return TableStats(35.0)
+
+    shadow_scorer._zones = {"SFO": "America/Los_Angeles", "ORD": "America/Chicago"}
+    shadow_scorer._what_if_sources["sim"] = Source()
+    answer = shadow_scorer.what_if(
+        WhatIfRequest(
+            carrier="UA",
+            origin="SFO",
+            dest="ORD",
+            sched_dep_local=datetime(2026, 7, 15, 18, 30),
+            sched_block_min=250,
+        )
+    )
+    assert answer.model_alias == "champion" and answer.horizon_min == 135
+    assert answer.as_of == as_of
+    assert answer.state_as_of == {"SFO": as_of, "ORD": None}
+    assert answer.features_used["o_vis_sm"] == 0.5
+    assert "d_vis_sm" in answer.partial_features
+    assert answer.features_used["d_vis_sm"] is None
+    with pytest.raises(UnprocessableEntity, match="min after as_of"):
+        shadow_scorer.what_if(
+            WhatIfRequest(
+                carrier="UA",
+                origin="SFO",
+                dest="ORD",
+                sched_dep_local=datetime(2026, 7, 15, 18, 30),
+                sched_block_min=250,
+                as_of=as_of + timedelta(hours=5),
+            )
+        )
+
+
+def test_what_if_without_any_sim_state_is_422(shadow_scorer: Any) -> None:
+    from cascade.serving.schemas import WhatIfRequest
+
+    class Empty:
+        def states(self, airports: Any) -> dict[str, Any]:
+            from cascade.serving.what_if import AirportSnapshot
+
+            return {a: AirportSnapshot(None, {}) for a in airports}
+
+        def stats(self, *args: Any) -> Any:
+            raise AssertionError("not reached")
+
+    shadow_scorer._zones = {"SFO": "America/Los_Angeles", "ORD": "America/Chicago"}
+    shadow_scorer._what_if_sources["sim"] = Empty()
+    with pytest.raises(UnprocessableEntity, match="no airport state"):
+        shadow_scorer.what_if(
+            WhatIfRequest(
+                carrier="UA",
+                origin="SFO",
+                dest="ORD",
+                sched_dep_local=datetime(2026, 7, 15, 18, 30),
+                sched_block_min=250,
+            )
+        )

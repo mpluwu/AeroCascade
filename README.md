@@ -99,7 +99,7 @@ ended, rebuilds from the run's start offset and publishes only what it had not c
 
 | Service | Address (localhost only) | Notes |
 |---|---|---|
-| BentoML | `http://localhost:3000` | `POST /score`, `POST /model_info`, `/readyz` |
+| BentoML | `http://localhost:3000` | `POST /score`, `/explain`, `/what_if`, `/model_info`; `/readyz`, `/metrics`; follows the MLflow aliases every 60 s |
 | Processor | `http://localhost:8001/metrics`, `/healthz` | Prometheus format; healthz from the loop's heartbeat |
 | Scorer | `http://localhost:8002/metrics`, `/healthz` | Prometheus format; pauses instead of dropping when BentoML or Postgres is away |
 | OCC dashboard | `http://localhost:8501` | sim run header and at-risk flights; reads Postgres as the read-only user |
@@ -138,6 +138,14 @@ it (ADR-003). The definitions live in `cascade.featurestore` and are exposed to 
 make feast-apply                              # register entities, views and the what-if service (needs up-core)
 make feast-materialize AS_OF=2026-07-15T14:00Z   # statistics, and backfilled airport state, as of that instant
 uv run cascade feast show --airports SFO,ORD     # the latest online airport state
+```
+
+A what-if score against the sim clock (the latest pushed airport state):
+
+```bash
+curl -s -X POST localhost:3000/what_if -H 'content-type: application/json' -d '{"request": {"carrier": "UA",
+  "origin": "SFO", "dest": "ORD", "sched_dep_local": "2026-07-20T07:00:00", "sched_block_min": 255,
+  "inbound": {"status": "departed", "sched_arr_utc": "2026-07-20T13:05:00Z", "dep_delay_min": 55}}}'
 ```
 
 `materialize` always takes an explicit instant, never wall-clock time, so a sim of July 2026 sees

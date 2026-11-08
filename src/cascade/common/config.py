@@ -375,6 +375,12 @@ class ScorerSettings(_Section):
     pause_probe_s: float = Field(gt=0)
 
 
+class ServingSettings(_Section):
+    """How the BentoML service follows the registry."""
+
+    alias_poll_s: float = Field(gt=0)
+
+
 class StreamSettings(_Section):
     """Polling, commit and health timings of the stream workers."""
 
@@ -655,6 +661,7 @@ class Settings(BaseSettings):
     replay: ReplaySettings
     kafka: KafkaSettings
     scorer: ScorerSettings
+    serving: ServingSettings
     stream: StreamSettings
     dashboard: DashboardSettings
     http: HttpSettings
@@ -762,6 +769,7 @@ class Settings(BaseSettings):
                 "s3": True,
                 "health": True,
                 "stream": True,
+                "serving": True,
             },
         )
 
