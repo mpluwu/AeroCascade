@@ -88,6 +88,7 @@ uv run cascade train skeleton   # model v0, registered as cascade-del15@champion
 make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
 make replay-stop   # ends the active run with RUN_END(aborted)
+make load-test     # BentoML /score under load, about 3.5 minutes -> reports/assets/latency.*
 make report-assets # figures, tables and metrics so far, listed in reports/assets/MANIFEST.md
 ```
 

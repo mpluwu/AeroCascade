@@ -156,14 +156,17 @@ def model_frame(
     breaking the request or silently mapping onto another airport's category.
     """
     check_feature_columns(FEATURE_NAMES)
-    out = pd.DataFrame(index=frame.index)
+    # Columns are collected first and the frame built once: inserting 70 columns one by one took
+    # about 10 ms per call whatever the row count, half of a single /score request (T4.6).
+    columns: dict[str, Any] = {}
     for name in FEATURE_NAMES:
         if name in CATEGORICAL_FEATURES:
             values = frame[name].astype("object").where(frame[name].notna(), None)
-            out[name] = pd.Categorical(values, categories=list(categories[name]))
+            columns[name] = pd.Categorical(values, categories=list(categories[name]))
         else:
-            out[name] = pd.to_numeric(frame[name], errors="coerce").astype(float_dtype)
-    return out
+            numbers = pd.to_numeric(frame[name], errors="coerce").astype(float_dtype)
+            columns[name] = numbers.to_numpy()
+    return pd.DataFrame(columns, index=frame.index)
 
 
 SPLITS = ("train", "valid", "test")

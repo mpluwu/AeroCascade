@@ -353,6 +353,13 @@ def build_assets(settings: Settings) -> list[Asset]:
                 "seconds from a trigger to its stored prediction, measured by make demo-skeleton",
             )
         )
+    for name, shows in (
+        ("latency.json", "BentoML /score latency and throughput, open-loop scenarios of 06 §5"),
+        ("latency.png", "p50, p90 and p99 latency per load scenario against the 150 ms target"),
+        ("latency.csv", "the numbers of latency.png"),
+    ):
+        if (assets / name).is_file():
+            entries.append(Asset(assets / name, f"{shows} (make load-test)"))
     parity = assets / "parity_kafka.json"
     if parity.is_file():
         entries.append(

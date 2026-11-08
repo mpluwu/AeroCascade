@@ -208,8 +208,10 @@ replay-stop: ## Stop the running simulation; it ends with RUN_END(aborted)
 monitor: ## Run one monitoring pass over active sim runs (T5.2)
 	$(call not_implemented,T5.2)
 
-load-test: ## Run the serving load test (T4.6)
-	$(call not_implemented,T4.6)
+# About 3.5 minutes: three scenarios of 10 s warm-up plus 60 s measured, open loop, against the running
+# bento. Results are written whatever they show; the target is p99 <= 150 ms for batches up to 64.
+load-test: ## Load-test BentoML /score (needs make up-stream) -> reports/assets/latency.{json,png,csv}
+	$(UV_RUN) python scripts/load_test.py
 
 demo-days: ## Find good demo days (T7.11)
 	$(call not_implemented,T7.11)
