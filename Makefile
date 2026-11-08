@@ -24,6 +24,7 @@ START ?=
 END ?=
 SPEED ?= 300
 AS_OF ?=
+SIM_RUN_ID ?=
 
 # A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
 not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see the task list)" >&2; exit 1
@@ -32,7 +33,7 @@ not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see th
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features features-full dataset stats feast-apply feast-materialize \
 	train tune evaluate ablations \
-	initial-gate model-card promote rollback replay replay-stop monitor load-test demo-days demo-skeleton demo \
+	initial-gate model-card promote rollback replay replay-stop parity monitor load-test demo-days demo-skeleton demo \
 	report-assets dvc-repro dvc-push clean-reports
 
 help: ## List the targets
@@ -196,6 +197,10 @@ rollback: ## Move champion back to the previous version (T5.5)
 replay: ## Start a simulation run: make replay START=2026-07-15T00:00Z [END=...] SPEED=300
 	@test -n "$(START)" || { echo "make replay: set START, e.g. START=2026-07-15T00:00Z" >&2; exit 1; }
 	$(UV_RUN) cascade replay run --start "$(START)" $(if $(END),--end "$(END)",) --speed $(SPEED)
+
+parity: ## Compare a finished sim run's predictions with the batch backfill: make parity SIM_RUN_ID=sim-...
+	@test -n "$(SIM_RUN_ID)" || { echo "make parity: set SIM_RUN_ID, e.g. from a --max-speed replay" >&2; exit 1; }
+	$(UV_RUN) cascade features parity --sim-run-id "$(SIM_RUN_ID)"
 
 replay-stop: ## Stop the running simulation; it ends with RUN_END(aborted)
 	$(UV_RUN) cascade replay stop

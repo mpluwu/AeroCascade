@@ -41,9 +41,9 @@ stages:
       nfiles: 56
     - path: src/cascade/reference
       hash: md5
-      md5: c74f748ebc1e41b4383ecfebb63dc941.dir
-      size: 40770
-      nfiles: 8
+      md5: 3b36900b51289b39b3c11335bf57f28b.dir
+      size: 15872
+      nfiles: 4
     params:
       configs/default.yaml:
         reference:
@@ -98,9 +98,9 @@ stages:
       size: 13986
     - path: src/cascade/validate
       hash: md5
-      md5: 88a05a59edeaab2bc9439f65c0614fc5.dir
-      size: 57947
-      nfiles: 8
+      md5: 49cc1d34d53157b0aff2dc6b822219b1.dir
+      size: 21888
+      nfiles: 4
     params:
       configs/default.yaml:
         scope.exclude_airports: []
@@ -146,9 +146,9 @@ stages:
       size: 12832
     - path: src/cascade/validate
       hash: md5
-      md5: 88a05a59edeaab2bc9439f65c0614fc5.dir
-      size: 57947
-      nfiles: 8
+      md5: 49cc1d34d53157b0aff2dc6b822219b1.dir
+      size: 21888
+      nfiles: 4
     params:
       configs/default.yaml:
         events.metar_latency_min: 10
@@ -268,16 +268,17 @@ stages:
       nfiles: 176
     - path: src/cascade/features
       hash: md5
-      md5: 226d85181010573c1aa34e0a4ed1db93.dir
-      size: 229745
-      nfiles: 26
+      md5: 988f9c4e34cf7e6d26cbf7c93795aee0.dir
+      size: 98342
+      nfiles: 14
     - path: src/cascade/rotation
       hash: md5
-      md5: f14cc8320b71f4f8485d83a8143e019b.dir
-      size: 14481
-      nfiles: 4
+      md5: f3adacf37a93a55974334d18f81b29fb.dir
+      size: 5685
+      nfiles: 2
     params:
       configs/default.yaml:
+        feast.push_interval_min: 15
         features.ceiling_cap_ft: 12000
         features.holiday_window_days: 2
         features.metar_max_age_min: 120
@@ -320,6 +321,11 @@ stages:
         - IAD
         - LAX
     outs:
+    - path: data/features/airport_state
+      hash: md5
+      md5: 5a2bd47493349669ce62a27f1c0412ad.dir
+      size: 127435629
+      nfiles: 44
     - path: data/features/snapshots
       hash: md5
       md5: 6706867d0713a81bb85a6c1105154eee.dir

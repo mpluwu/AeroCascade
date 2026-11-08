@@ -353,6 +353,15 @@ def build_assets(settings: Settings) -> list[Asset]:
                 "seconds from a trigger to its stored prediction, measured by make demo-skeleton",
             )
         )
+    parity = assets / "parity_kafka.json"
+    if parity.is_file():
+        entries.append(
+            Asset(
+                parity,
+                "batch/stream parity of one sim run through Kafka and Postgres, every feature "
+                "compared (make parity)",
+            )
+        )
     lines = [
         "# Report assets",
         "",

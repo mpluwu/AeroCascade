@@ -276,6 +276,35 @@ def features_stats(
         typer.echo(f"{result.month}: {result.rows}, content hash {result.content_hash[:16]}")
 
 
+@features_app.command("parity")
+def features_parity(
+    sim_run_id: str = typer.Option(..., "--sim-run-id", help="A finished sim run to compare."),
+) -> None:
+    """Compare a sim run's stored predictions (via Kafka and Postgres) with the batch backfill."""
+    import json
+
+    from cascade.common.config import get_settings
+    from cascade.common.fileio import atomic_write
+    from cascade.common.logs import configure_logging
+    from cascade.stream.parity import run_parity
+
+    configure_logging("parity")
+    settings = get_settings()
+    report = run_parity(settings, sim_run_id)
+    document = {"sim_run_id": sim_run_id, "path": "kafka+postgres", **report.as_dict()}
+    path = settings.reports_path / "assets" / "parity_kafka.json"
+    with atomic_write(path) as temp:
+        temp.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    typer.echo(
+        f"{'PASS' if report.ok else 'FAIL'}: {report.matched_rows} of {report.batch_rows} batch "
+        f"snapshots found in the stream, {len(report.only_batch)} only in batch, "
+        f"{len(report.only_stream)} only in stream, "
+        f"{sum(report.feature_mismatches.values())} feature values differ -> {path}"
+    )
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
 @features_app.command("backfill")
 def features_backfill(
     start: str | None = _START_OPTION,

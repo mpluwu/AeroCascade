@@ -118,6 +118,14 @@ make evaluate        # baselines B0-B3 on valid and test -> reports/eval/baselin
 make dvc-push        # store the outputs in MinIO (needs make up-core)
 ```
 
+Batch/stream parity through the real stack: replay a window at full speed, then compare the stored
+predictions' feature vectors with the backfill on every feature.
+
+```bash
+uv run cascade replay run --start 2026-07-15T06:00Z --end 2026-07-15T12:00Z --max-speed
+make parity SIM_RUN_ID=sim-...   # -> reports/assets/parity_kafka.json; exits 1 on any difference
+```
+
 ### Online features (Feast)
 
 Feast serves airport state and statistics to the dashboard and the what-if API; models never read

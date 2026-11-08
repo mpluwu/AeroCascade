@@ -133,3 +133,11 @@ def latest_run(connection: psycopg.Connection[Any]) -> SimRun | None:
         f"SELECT {_COLUMNS} FROM cascade.sim_runs ORDER BY created_at DESC LIMIT 1"
     ).fetchone()
     return None if row is None else _from_row(row)
+
+
+def get_run(connection: psycopg.Connection[Any], sim_run_id: str) -> SimRun | None:
+    """Return one run by id, or ``None`` if it does not exist."""
+    row = connection.execute(
+        f"SELECT {_COLUMNS} FROM cascade.sim_runs WHERE sim_run_id = %s", (sim_run_id,)
+    ).fetchone()
+    return None if row is None else _from_row(row)

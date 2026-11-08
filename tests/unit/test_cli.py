@@ -76,6 +76,7 @@ def test_bare_group_prints_help(group: str) -> None:
         ("feast", "export-stats"),
         ("feast", "materialize"),
         ("feast", "show"),
+        ("features", "parity"),
     ],
 )
 def test_delivered_commands_exist(group: str, command: str) -> None:

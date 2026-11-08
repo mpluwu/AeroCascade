@@ -1,3 +1,8 @@
 # Add patterns of files dvc should ignore, which could improve
 # the performance. Learn more at
 # https://dvc.org/doc/user-guide/dvcignore
+
+# Bytecode caches are not inputs: a .pyc holds its source's mtime, so hashing it would make a stage
+# look changed after a fresh clone or a touch, with no change to the code.
+__pycache__/
+*.pyc

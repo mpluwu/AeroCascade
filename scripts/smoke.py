@@ -14,8 +14,11 @@ loudly if one of them breaks or if a cross-layer promise does not hold:
    processor, scorer (with an in-process service behind an HTTP mock) and label sink.
 
 Checks: every snapshot is point-in-time correct, the stream produces exactly the batch backfill's
-snapshots for the replayed window (parity), cascade re-scores happen, the scorer stores one row per
-request and a replay of the same batch adds none, and labels are written.
+snapshots for the replayed window, with identical feature values (``cascade.stream.parity``),
+cascade re-scores happen, the scorer stores one row per request and a replay of the same batch adds
+none, and labels are written.
+
+``build_world`` (steps 1 to 5) is also what ``tests/unit/test_parity.py`` builds its world with.
 
 Real Kafka, Postgres and BentoML are left out on purpose: CI has no docker (08 section 7), and
 ``make demo-skeleton`` exercises them.
@@ -100,28 +103,19 @@ def project(workdir: Path):  # type: ignore[no-untyped-def]
     )
 
 
-def run(workdir: Path) -> dict[str, object]:
-    """Run every step; return the numbers the summary prints."""
-    import httpx
+def build_world(workdir: Path) -> dict[str, object]:
+    """Steps 1 to 5: a scratch project holding the synthetic month up to its feature snapshots.
+
+    Returns the settings and what later steps and the summary need.
+    """
     import pandas as pd
 
-    from cascade.common.timeutils import to_iso_utc
-    from cascade.events.builder import build_event_log, iter_envelopes, read_events
-    from cascade.events.bus import InMemoryBus, decode_event, encode_event
-    from cascade.events.schemas import EventType
+    from cascade.events.builder import build_event_log
     from cascade.features.backfill import backfill, snapshots_path
     from cascade.ingest.bts import filter_zip, interim_path, zip_path
     from cascade.ingest.iem_metar import raw_path
     from cascade.normalize.flights import normalize_month
     from cascade.normalize.metar import normalize_year
-    from cascade.serving.model_manager import ModelManager
-    from cascade.serving.schemas import ScoreRequest
-    from cascade.serving.service import score_batch
-    from cascade.stream.label_sink import statements_for
-    from cascade.stream.processor import ProcessorCore
-    from cascade.stream.replay import ReplayWindow, plan, run_marker
-    from cascade.stream.scorer import BentoClient, ScorerCore
-    from cascade.training.train import train_skeleton
 
     settings = project(workdir)
     data = settings.data_path
@@ -197,6 +191,39 @@ def run(workdir: Path) -> dict[str, object]:
     check(
         snapshots["trigger"].str.startswith("event:inbound").any(), "no cascade re-score happened"
     )
+    return {
+        "settings": settings,
+        "report": report,
+        "observations": observations,
+        "partitions": partitions,
+        "result": result,
+        "snapshots": snapshots,
+    }
+
+
+def run(workdir: Path) -> dict[str, object]:
+    """Run every step; return the numbers the summary prints."""
+    import httpx
+
+    from cascade.common.timeutils import to_iso_utc
+    from cascade.events.builder import iter_envelopes, read_events
+    from cascade.events.bus import InMemoryBus, decode_event, encode_event
+    from cascade.events.schemas import EventType
+    from cascade.serving.model_manager import ModelManager
+    from cascade.serving.schemas import ScoreRequest
+    from cascade.serving.service import score_batch
+    from cascade.stream.label_sink import statements_for
+    from cascade.stream.parity import compare, requests_frame
+    from cascade.stream.processor import ProcessorCore
+    from cascade.stream.replay import ReplayWindow, plan, run_marker
+    from cascade.stream.scorer import BentoClient, ScorerCore
+    from cascade.training.train import train_skeleton
+
+    world = build_world(workdir)
+    settings = world["settings"]
+    report, observations = world["report"], world["observations"]
+    partitions, result, snapshots = world["partitions"], world["result"], world["snapshots"]
+    data = settings.data_path  # type: ignore[attr-defined]
 
     step("6 train model v0 and register the champion")
     trained = train_skeleton(settings, MONTH)
@@ -253,14 +280,8 @@ def run(workdir: Path) -> dict[str, object]:
         statements.extend(statements_for(event))
     check(core.finished, "the processor never saw RUN_END")
 
-    in_window = snapshots[
-        (snapshots["snapshot_time"] >= WINDOW_START) & (snapshots["snapshot_time"] < WINDOW_END)
-    ]
-    batch_keys = set(
-        zip(in_window["flight_id"], in_window["snapshot_time"], in_window["trigger"], strict=True)
-    )
-    stream_keys = {(r.flight_id, pd.Timestamp(r.snapshot_time), r.trigger) for r in requests}
-    check(stream_keys == batch_keys, f"parity: {len(stream_keys ^ batch_keys)} snapshots differ")
+    parity = compare(snapshots, requests_frame(requests), WINDOW_START, WINDOW_END - window.tick)
+    check(parity.ok, f"parity: {json.dumps(parity.as_dict())}")
 
     class Sink:
         def __init__(self) -> None:
@@ -291,6 +312,7 @@ def run(workdir: Path) -> dict[str, object]:
             float(trained.metrics.get("valid_pr_auc_h120", float("nan"))), 3
         ),
         "stream_requests": len(requests),
+        "parity_rows": parity.matched_rows,
         "predictions": stored,
         "label_writes": len(labels),
     }
