@@ -359,6 +359,15 @@ def build_assets(settings: Settings) -> list[Asset]:
     ):
         if (assets / name).is_file():
             entries.append(Asset(assets / name, f"{shows} (make load-test)"))
+    restart = assets / "restart_test.json"
+    if restart.is_file():
+        entries.append(
+            Asset(
+                restart,
+                "processor and scorer killed mid-run: stored predictions vs batch, duplicates and "
+                "dead letters (make restart-test)",
+            )
+        )
     parity = assets / "parity_kafka.json"
     if parity.is_file():
         entries.append(

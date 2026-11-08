@@ -89,6 +89,7 @@ make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
 make replay-stop   # ends the active run with RUN_END(aborted)
 make load-test     # BentoML /score under load, about 3.5 minutes -> reports/assets/latency.*
+make restart-test  # kill processor and scorer mid-run; nothing lost or doubled -> reports/assets/restart_test.json
 make report-assets # figures, tables and metrics so far, listed in reports/assets/MANIFEST.md
 ```
 

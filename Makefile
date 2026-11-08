@@ -33,7 +33,7 @@ not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see th
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features features-full dataset stats feast-apply feast-materialize \
 	train tune evaluate ablations \
-	initial-gate model-card promote rollback replay replay-stop parity monitor load-test demo-days demo-skeleton demo \
+	initial-gate model-card promote rollback replay replay-stop parity restart-test monitor load-test demo-days demo-skeleton demo \
 	report-assets dvc-repro dvc-push clean-reports
 
 help: ## List the targets
@@ -210,6 +210,10 @@ monitor: ## Run one monitoring pass over active sim runs (T5.2)
 
 # About 3.5 minutes: three scenarios of 10 s warm-up plus 60 s measured, open loop, against the running
 # bento. Results are written whatever they show; the target is p99 <= 150 ms for batches up to 64.
+# About 5 minutes: a 6-hour window at 120x with three SIGKILLs (processor, scorer, both) on schedule.
+restart-test: ## Kill processor and scorer mid-run; check nothing lost or duplicated (needs up-stream)
+	$(UV_RUN) python scripts/restart_test.py
+
 load-test: ## Load-test BentoML /score (needs make up-stream) -> reports/assets/latency.{json,png,csv}
 	$(UV_RUN) python scripts/load_test.py
 
