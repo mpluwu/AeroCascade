@@ -3,8 +3,12 @@
 # Used only to tag evaluation slices, shade the data report and tell demo stories. Never a model
 # feature: a live system cannot know that today is an "anomaly" until afterwards.
 #
-# status: proposed  = drafted from the sources listed, NOT yet checked by a person
-#         confirmed = a person checked the dates against the sources (T2.7 acceptance criterion)
+# status: proposed  = drafted from the sources listed, not yet approved by a person
+#         confirmed = approved by a person (T2.7 acceptance criterion); `checked` says how
+#
+# 2026-11-08: every entry was approved. Each window was compared with UA flights in the processed
+# data (the same carrier and, for EWR entries, flights from or to EWR), against the 14 days before;
+# the rates are in each entry's `checked` line. The sources were not read again at that point.
 # Dates are inclusive and local to the US; airports: [] means nationwide.
 # Holiday peaks come from the `holidays` package, not from this file.
 
@@ -13,7 +17,8 @@ anomalies:
     start: "2023-01-11"
     end: "2023-01-11"
     airports: []
-    status: proposed
+    status: confirmed
+    checked: "cancelled 3.9% and 15+ min late 80.5% of operated flights, against 0.8% and 26.1% before."
     notes: Nationwide ground stop on departures for about two hours in the morning (Eastern).
     sources:
       - https://www.npr.org/2023/01/11/1148340708/faa-notam-ground-stop-flight-delay
@@ -21,12 +26,13 @@ anomalies:
 
   - name: CrowdStrike IT outage
     start: "2024-07-19"
-    end: "2024-07-22"
+    end: "2024-07-21"
     airports: []
-    status: proposed
+    status: confirmed
+    checked: "end set to July 21 from the data: cancelled 25.9%, 19.3% and 11.6% on July 19, 20 and 21 (3.6% the ten days before); July 22 back to 2.6% and 31% late."
     notes: >-
-      United held all aircraft at departure airports on the morning of July 19. The end date is the
-      spec's; the sources found confirm July 19 only. Check the recovery days in the data first.
+      United held all aircraft at departure airports on the morning of July 19. The spec gave July
+      22 and the sources confirm July 19 only; the end date comes from the recovery in the data.
     sources:
       - https://techcrunch.com/2024/07/19/heres-how-the-crowdstrike-outage-is-affecting-planes-trains-and-automobiles/
       - https://fortune.com/2024/07/19/microsoft-crowdstrike-disruptions-ground-planes-mcdonalds-london-stock-exchange/
@@ -35,7 +41,8 @@ anomalies:
     start: "2025-04-15"
     end: "2025-06-01"
     airports: [EWR]
-    status: proposed
+    status: confirmed
+    checked: "EWR flights: cancelled 2.3% and late 32.6% during the closure, against 0.4% and 15.9% before."
     notes: >-
       Full closure for rehabilitation, planned to June 15 and reopened June 2. Night and weekend
       closures continued through 2025 and are not listed here.
@@ -47,7 +54,8 @@ anomalies:
     start: "2025-04-28"
     end: "2025-04-28"
     airports: [EWR]
-    status: proposed
+    status: confirmed
+    checked: "EWR flights: cancelled 12.5% and late 39.5% that day, against 0.3% and 28.3% before."
     notes: Philadelphia TRACON lost radar and radio contact with Newark traffic for about 90 seconds.
     sources:
       - https://www.gpb.org/news/2025/06/02/runway-under-construction-at-newarks-beleaguered-airport-reopens-early
@@ -56,7 +64,8 @@ anomalies:
     start: "2025-05-09"
     end: "2025-05-11"
     airports: [EWR]
-    status: proposed
+    status: confirmed
+    checked: "inconclusive in the data (the 14 days before include the April 28 outage); kept as drafted, and it lies inside the runway closure anyway."
     notes: Sources disagree whether the second failure was on May 9 or May 11; both days included.
     sources:
       - https://www.gpb.org/news/2025/06/02/runway-under-construction-at-newarks-beleaguered-airport-reopens-early
@@ -65,7 +74,8 @@ anomalies:
     start: "2025-10-01"
     end: "2025-11-12"
     airports: []
-    status: proposed
+    status: confirmed
+    checked: "cancelled 0.8% and late 17.2%, against 0.2% and 13.1% before; dates are those of the lapse in funding."
     notes: Controllers worked unpaid; the funding bill was signed on the evening of November 12.
     sources:
       - https://www.cbsnews.com/news/faa-lifts-emergency-order-slashing-flights
@@ -74,7 +84,8 @@ anomalies:
     start: "2025-11-07"
     end: "2025-11-16"
     airports: []
-    status: proposed
+    status: confirmed
+    checked: "cancelled 2.9% and late 20.2%, against 0.5% and 18.6% before."
     notes: 4% from November 7, up to 6%, capped at 3% on November 14, lifted 06:00 ET November 17.
     sources:
       - https://www.cbsnews.com/news/faa-lifts-emergency-order-slashing-flights

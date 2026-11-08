@@ -209,23 +209,45 @@ def weather_tables(
     return shares, ifr.round(4), station_month_report(settings, months)
 
 
-def _bands(axis: Any, anomalies: list[Anomaly], months: list[str]) -> None:
-    """Shade known disruptions on a monthly axis and name them once, in secondary text."""
+def _bands(axis: Any, anomalies: list[Anomaly], months: list[str], *, numbered: bool) -> None:
+    """Shade known disruptions on a monthly axis; on one panel, number them at the top.
+
+    Names do not fit inside narrow bands (three EWR entries share April to June 2025), so each
+    band carries its number and ``anomaly_key`` spells the numbers out under the figure. Entries
+    that start in the same month share one label, such as "3,4".
+    """
     positions = {month: index for index, month in enumerate(months)}
-    for anomaly in anomalies:
+    labels: dict[int, list[str]] = {}
+    for number, anomaly in enumerate(anomalies, start=1):
         inside = [positions[m] for m in months if anomaly.start[:7] <= m <= anomaly.end[:7]]
         if not inside:
             continue
         axis.axvspan(min(inside) - 0.45, max(inside) + 0.45, color=ANOMALY_FILL, zorder=0)
-        axis.text(
-            min(inside) - 0.4,
-            axis.get_ylim()[1],
-            anomaly.name,
-            color=TEXT_SECONDARY,
-            fontsize=7,
-            va="top",
-            rotation=90,
-        )
+        labels.setdefault(min(inside), []).append(str(number))
+    if numbered:
+        for position, numbers in labels.items():
+            axis.text(
+                position,
+                0.98,
+                ",".join(numbers),
+                transform=axis.get_xaxis_transform(),
+                color=TEXT_SECONDARY,
+                fontsize=7,
+                ha="center",
+                va="top",
+            )
+
+
+def anomaly_key(anomalies: list[Anomaly], width: int = 128) -> str:
+    """Return the numbered list of disruptions the bands refer to, wrapped to ``width``."""
+    import textwrap
+
+    entries = [
+        f"{number} {anomaly.name} ({anomaly.start}"
+        + (f" to {anomaly.end})" if anomaly.end != anomaly.start else ")")
+        for number, anomaly in enumerate(anomalies, start=1)
+    ]
+    return "\n".join(textwrap.wrap("Shaded: " + " · ".join(entries), width))
 
 
 def plot_monthly(table: pd.DataFrame, anomalies: list[Anomaly], path: Path) -> None:
@@ -247,9 +269,13 @@ def plot_monthly(table: pd.DataFrame, anomalies: list[Anomaly], path: Path) -> N
     for axis in (top, bottom):
         axis.grid(axis="y", color=GRID, linewidth=0.8)
         _style(axis)
-        _bands(axis, anomalies, months)
+        _bands(axis, anomalies, months, numbered=axis is bottom)
     step = max(1, len(months) // 12)
     bottom.set_xticks(list(positions)[::step], months[::step], rotation=45, ha="right")
+    if anomalies:
+        bottom.set_xlabel(
+            anomaly_key(anomalies), color=TEXT_SECONDARY, fontsize=7, loc="left", labelpad=8
+        )
     _save(figure, path)
 
 

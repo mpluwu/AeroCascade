@@ -78,6 +78,14 @@ def project(workdir: Path):  # type: ignore[no-untyped-def]
     (workdir / "configs").mkdir(parents=True, exist_ok=True)
     shutil.copy(REPO_ROOT / "configs" / "default.yaml", workdir / "configs" / "default.yaml")
     (workdir / "configs" / "station_overrides.yaml").write_text("overrides: {}\n", encoding="utf-8")
+    from mlflow.tracking import MlflowClient
+
+    # Without an explicit artifact location MLflow writes under ./mlruns of the current directory,
+    # which is the repository when `make smoke` runs.
+    tracking_uri = f"sqlite:///{workdir / 'mlflow.db'}"
+    MlflowClient(tracking_uri=tracking_uri).create_experiment(
+        "cascade-del15", artifact_location=(workdir / "mlartifacts").as_uri()
+    )
     return load_settings(
         config_file=workdir / "configs" / "default.yaml",
         env_file="/dev/null",
@@ -87,7 +95,7 @@ def project(workdir: Path):  # type: ignore[no-untyped-def]
             "skeleton_train_days": 14,
             "horizon_sampling": {"default": 1.0},
         },
-        mlflow={"tracking_uri": f"sqlite:///{workdir / 'mlflow.db'}"},
+        mlflow={"tracking_uri": tracking_uri},
         monitoring={"reference_rows": 100},
     )
 

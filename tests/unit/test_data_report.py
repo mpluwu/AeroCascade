@@ -9,7 +9,12 @@ import pandas as pd
 from cascade.common.config import load_settings
 from cascade.normalize.flights import processed_path
 from cascade.normalize.metar import processed_path as metar_path
-from cascade.reporting.data_report import build_data_report, monthly_table
+from cascade.reporting.data_report import (
+    Anomaly,
+    anomaly_key,
+    build_data_report,
+    monthly_table,
+)
 
 
 def project(tmp_path: Path) -> Any:
@@ -79,3 +84,15 @@ def test_report_writes_tables_figures_and_names_them(tmp_path: Path) -> None:
     assert ifr.loc[0, "2026-06"] == round(8 / 48, 4)
     for entry in entries:
         assert entry.path.is_file() and entry.shows
+
+
+def test_the_anomaly_key_numbers_every_entry_in_calendar_order() -> None:
+    anomalies = [
+        Anomaly("One day", "2024-07-19", "2024-07-19", "confirmed"),
+        Anomaly("A long closure with a long name", "2025-04-15", "2025-06-01", "confirmed"),
+    ]
+    key = anomaly_key(anomalies, width=40)
+    flat = " ".join(key.split())
+    assert flat.startswith("Shaded: 1 One day (2024-07-19) · 2 A long closure")
+    assert "(2025-04-15 to 2025-06-01)" in flat
+    assert all(len(line) <= 40 for line in key.splitlines())
