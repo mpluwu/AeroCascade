@@ -90,7 +90,10 @@ class TrainedModel:
 
 def load_split(settings: Settings, split: str, columns: tuple[str, ...]) -> pd.DataFrame:
     """Read one split written by ``cascade train dataset``; codes become pandas categories."""
-    frame = pd.read_parquet(dataset_path(settings.data_path, split), columns=list(columns))
+    frame = pd.read_parquet(
+        dataset_path(settings.data_path, split, settings.training.dataset_dir),
+        columns=list(columns),
+    )
     for name in CATEGORICAL_FEATURES:
         frame[name] = frame[name].astype("category")
     return frame
@@ -256,8 +259,9 @@ def fit_m1(
     valid: pd.DataFrame,
     tune_params: bool,
     on_trial: Callable[[int, dict[str, Any], dict[str, float]], None] | None = None,
+    fixed_params: Mapping[str, Any] | None = None,
 ) -> TrainedModel:
-    """Fit the classifier (tuned or configured), its calibrator and both quantile models."""
+    """Fit the classifier (tuned, fixed or configured), its calibrator and both quantiles."""
     categories = fit_categories(train)
     dtype = settings.training.float_dtype
     x_train, x_valid = model_frame(train, categories, dtype), model_frame(valid, categories, dtype)
@@ -271,7 +275,7 @@ def fit_m1(
             settings, train_set, valid_set, x_valid[primary], y_valid[primary], on_trial
         )
     else:
-        overrides = configured_trial(settings)
+        overrides = dict(fixed_params) if fixed_params else configured_trial(settings)
         classifier = fit_booster(
             classifier_params(settings, overrides), train_set, valid_set, settings
         )
@@ -498,9 +502,20 @@ def _signature_frame(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def train_model(
-    settings: Settings, tune_params: bool | None = None, register: bool = True
+    settings: Settings,
+    tune_params: bool | None = None,
+    register: bool = True,
+    *,
+    fixed_params: Mapping[str, Any] | None = None,
+    experiment: str = EXPERIMENT,
+    run_tags_extra: Mapping[str, str] | None = None,
+    version_tags: Mapping[str, str] | None = None,
 ) -> M1Result:
     """Train M1, evaluate it with the baselines, log it to MLflow and register a challenger.
+
+    A retrain (``cascade.training.retrain``) passes the champion's hyperparameters as
+    ``fixed_params`` (used when not tuning), its own experiment, and tags naming the cutoff and
+    the holdout month.
 
     Memory is kept under about 7 GB by order: the baselines are fitted first, from the Arrow table;
     the training split is released after fitting; test is loaded only for evaluation.
@@ -525,11 +540,18 @@ def train_model(
     primary = settings.prediction.primary_horizon_min
     seed = settings.project.seed
     mlflow.set_tracking_uri(settings.mlflow.tracking_uri)
-    mlflow.set_experiment(EXPERIMENT)
+    mlflow.set_experiment(experiment)
     baselines = fit_baselines_from_dataset(settings)
     with mlflow.start_run(run_name="m1") as run:
         run_id = run.info.run_id
-        mlflow.set_tags({**run_tags(settings), "model": "M1", "tuned": str(tune_params).lower()})
+        mlflow.set_tags(
+            {
+                **run_tags(settings),
+                "model": "M1",
+                "tuned": str(tune_params).lower(),
+                **(run_tags_extra or {}),
+            }
+        )
 
         def on_trial(number: int, overrides: dict[str, Any], metrics: dict[str, float]) -> None:
             with mlflow.start_run(run_name=f"trial-{number}", nested=True):
@@ -540,7 +562,7 @@ def train_model(
         train = load_split(settings, "train", TRAIN_COLUMNS)
         valid = load_split(settings, "valid", EVAL_COLUMNS)
         rows_train = len(train)
-        trained = fit_m1(settings, train, valid, tune_params, on_trial)
+        trained = fit_m1(settings, train, valid, tune_params, on_trial, fixed_params)
         del train
         fit_seconds = round(time.perf_counter() - began, 1)
         parts = trained.parts()
@@ -675,6 +697,8 @@ def train_model(
         client = MlflowClient(tracking_uri=settings.mlflow.tracking_uri)
         name = settings.registry.model_name
         client.set_model_version_tag(name, model_version, "model", "M1")
+        for key, value in (version_tags or {}).items():
+            client.set_model_version_tag(name, model_version, key, value)
         client.set_model_version_tag(
             name, model_version, "trained_on_end_month", str(settings.splits.train[1])[:7]
         )

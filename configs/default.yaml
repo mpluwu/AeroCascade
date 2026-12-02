@@ -104,6 +104,8 @@ training:
   delay_clip_min: 300
   tuning: {enabled: true, n_trials: 25, timeout_min: 30}
   retrain_window_months: 24
+  retrain_valid_months: 3      # of the window, before the holdout: early stopping and calibration
+  dataset_dir: training        # where the splits live, under data_dir; a retrain uses retrain/<tag>
   skeleton_train_days: 21      # model v0 (T1.6): days of scope.sample_month to train on, the rest validates
   baseline_max_rows: 1000000   # B3 logistic regression trains on a seeded sample of this size (T3.7)
 
@@ -119,6 +121,7 @@ promotion:
   max_slice_regression: 0.02
   max_ece: 0.05
   min_shadow_labels: 5000
+  min_slice_rows: 500          # a slice with fewer holdout rows at h=120 is reported, not gated
   initial_min_gain_vs_baseline: 0.01
 
 monitoring:                    # windows and rules decided 2026-11-08 (project notes)

@@ -627,7 +627,10 @@ def load_eval_splits(settings: Settings) -> dict[str, pd.DataFrame]:
 
     splits = {}
     for split in EVAL_SPLITS:
-        frame = pd.read_parquet(dataset_path(settings.data_path, split), columns=list(EVAL_COLUMNS))
+        frame = pd.read_parquet(
+            dataset_path(settings.data_path, split, settings.training.dataset_dir),
+            columns=list(EVAL_COLUMNS),
+        )
         for name in CATEGORICAL_FEATURES:
             frame[name] = frame[name].astype("category")
         splits[split] = frame
@@ -648,7 +651,8 @@ def fit_baselines_from_dataset(settings: Settings) -> list[Baseline]:
     from cascade.training.dataset import dataset_path
 
     table = pq.read_table(
-        dataset_path(settings.data_path, "train"), columns=[*FEATURE_NAMES, "y_del15"]
+        dataset_path(settings.data_path, "train", settings.training.dataset_dir),
+        columns=[*FEATURE_NAMES, "y_del15"],
     )
     narrow = table.select(["sched_dep_hour_local", "y_del15"]).to_pandas()
     positions = logistic_sample_rows(
@@ -685,7 +689,10 @@ def run_tags(settings: Settings) -> dict[str, str]:
     from cascade.training.train import git_state
 
     sha, dirty = git_state(settings.project_root)
-    manifest = dataset_path(settings.data_path, "train").parent / "manifest.json"
+    manifest = (
+        dataset_path(settings.data_path, "train", settings.training.dataset_dir).parent
+        / "manifest.json"
+    )
     bounds = {
         name: [str(day) for day in getattr(settings.splits, name)]
         for name in ("train", "valid", "test")

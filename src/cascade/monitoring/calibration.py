@@ -224,7 +224,7 @@ def calibrate_version(settings: Settings, model_version: str) -> Calibration | N
     run_id = MlflowClient().get_model_version(name, model_version).run_id
     if run_id is None:
         raise ValueError(f"{name} version {model_version} has no training run")
-    test = pd.read_parquet(dataset_path(settings.data_path, "test"))
+    test = pd.read_parquet(dataset_path(settings.data_path, "test", settings.training.dataset_dir))
     model = mlflow.pyfunc.load_model(f"models:/{name}/{model_version}")
     columns = ["snapshot_time", "y_del15", *settings.monitoring.drift_features]
     frame = test[list(dict.fromkeys(columns))].copy()

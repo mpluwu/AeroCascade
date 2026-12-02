@@ -193,11 +193,12 @@ initial-gate: ## Gate the challenger against the baselines on test; champion if 
 model-card: ## Regenerate docs/model_card.md from the champion in MLflow (needs up-core)
 	$(UV_RUN) cascade train model-card --alias champion
 
-promote: ## Promote a model: make promote VERSION=n (T5.5)
-	$(call not_implemented,T5.5)
+promote: ## Make a version champion by hand: make promote VERSION=n (the old champion becomes previous)
+	@test -n "$(VERSION)" || { echo "make promote: set VERSION, e.g. VERSION=5" >&2; exit 1; }
+	$(UV_RUN) cascade registry promote "$(VERSION)"
 
-rollback: ## Move champion back to the previous version (T5.5)
-	$(call not_implemented,T5.5)
+rollback: ## Move champion back to the previous version; BentoML follows within a minute
+	$(UV_RUN) cascade registry rollback
 
 replay: ## Start a simulation run: make replay START=2026-07-15T00:00Z [END=...] SPEED=300
 	@test -n "$(START)" || { echo "make replay: set START, e.g. START=2026-07-15T00:00Z" >&2; exit 1; }

@@ -130,6 +130,22 @@ A performance day needs its labels, which come with each flight's gate-out: repl
 12:00 UTC of the next day (`window end + 240 min`, plus late departures) to see one. The alert
 rules compare a day with the champion's own test days (`docs/spec/07` §4-5).
 
+### Retraining and promotion
+
+A retrain follows from one instant, its cutoff ([ADR-007](docs/adr/007-sliding-window-retraining-gated-promotion.md)):
+the last complete month before it is the holdout, the 24 months ending with the holdout train and
+validate, and only labels known by the cutoff are used. The new version becomes `challenger`, so
+BentoML scores it in shadow at once; only the gate makes it `champion`.
+
+```bash
+uv run cascade train retrain --cutoff 2026-07-01T00:00Z --reason manual   # ~13 min, 6.5 GB
+uv run cascade registry gate --dry-run      # the decision, nothing changed
+uv run cascade registry gate                # a pass moves champion; the old one becomes previous
+uv run cascade registry aliases
+make promote VERSION=5                      # by hand, with the reason recorded (drills)
+make rollback                               # champion back to previous; BentoML follows within 60 s
+```
+
 ### Metrics, boards and alerts (observe profile)
 
 ```bash

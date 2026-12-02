@@ -488,6 +488,124 @@ def _instant(text: str) -> datetime:
     return parse_utc(text.replace("Z", "+00:00"))
 
 
+_CUTOFF = typer.Option(
+    ..., "--cutoff", help="What the retrain may know, e.g. 2026-07-18T12:00Z (a date = 00:00 UTC)."
+)
+
+
+@train_app.command("retrain-dataset")
+def train_retrain_dataset(cutoff: str = _CUTOFF) -> None:
+    """Build a retrain's splits for a cutoff under data/retrain/<tag>/ (07 section 6)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.retrain import build_retrain_dataset
+
+    configure_logging("train")
+    plan = build_retrain_dataset(get_settings(), _instant(cutoff))
+    typer.echo(" ".join(f"{k}={v}" for k, v in plan.as_dict().items()))
+
+
+@train_app.command("retrain")
+def train_retrain(
+    cutoff: str = _CUTOFF,
+    reason: str = typer.Option("manual", "--reason", help="manual, new_month or alert."),
+    tune: bool = typer.Option(False, "--tune", help="Tune instead of the champion's parameters."),
+    sim_run_id: str | None = typer.Option(None, "--sim-run-id", help="The run that asked."),
+    skip_dataset: bool = typer.Option(
+        False, "--skip-dataset", help="Use the splits retrain-dataset already built."
+    ),
+) -> None:
+    """Retrain on the window before a cutoff and register a challenger (07 section 6)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.retrain import retrain
+
+    configure_logging("train")
+    result = retrain(
+        get_settings(),
+        _instant(cutoff),
+        reason=reason,
+        tune=tune,
+        sim_run_id=sim_run_id,
+        build_dataset=not skip_dataset,
+    )
+    plan = result.plan.as_dict()
+    typer.echo(
+        f"challenger v{result.model_version} (run {result.run_id}): train {plan['train']}, "
+        f"valid {plan['valid']}, holdout {plan['holdout_month']}"
+    )
+    # The last line is the version alone: the retrain DAGs read it as their XCom.
+    typer.echo(str(result.model_version))
+
+
+@registry_app.command("gate")
+def registry_gate(
+    challenger: str | None = typer.Option(
+        None, "--challenger", help="Registered version. Default: the challenger alias."
+    ),
+    sim_run_id: str | None = typer.Option(
+        None, "--sim-run-id", help="Also compare the shadow predictions of this run."
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Compute the decision only: no alias, tag or record changes."
+    ),
+    rejected_exit_code: int = typer.Option(
+        1, "--rejected-exit-code", help="Exit code of a rejection; the DAG uses 99 (skipped)."
+    ),
+) -> None:
+    """Gate a retrained challenger against the champion on its holdout; exit 1 when rejected."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.promotion import apply_holdout_gate, gate_markdown
+
+    configure_logging("registry")
+    decision = apply_holdout_gate(get_settings(), challenger, sim_run_id, dry_run=dry_run)
+    typer.echo(gate_markdown(decision))
+    if dry_run:
+        typer.echo(f"dry run: would be {decision.decision}; nothing changed")
+        return
+    if not decision.passed:
+        typer.echo("rejected: the version stays challenger and keeps scoring in shadow", err=True)
+        raise typer.Exit(code=rejected_exit_code)
+
+
+@registry_app.command("promote")
+def registry_promote(
+    version: str = typer.Argument(..., help="The version to make champion."),
+    reason: str = typer.Option("manual", "--reason", help="Recorded with the promotion."),
+) -> None:
+    """Make a version champion by hand (drills, human decisions); the old one becomes previous."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.promotion import promote
+
+    configure_logging("registry")
+    old = promote(get_settings(), version, reason)
+    typer.echo(f"champion is v{version}; previous is v{old}" if old else f"champion is v{version}")
+
+
+@registry_app.command("rollback")
+def registry_rollback() -> None:
+    """Move champion back to previous; BentoML follows within serving.alias_poll_s."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.promotion import rollback
+
+    configure_logging("registry")
+    withdrawn, restored = rollback(get_settings())
+    typer.echo(f"champion rolled back from v{withdrawn} to v{restored}")
+
+
+@registry_app.command("aliases")
+def registry_aliases() -> None:
+    """Show where champion, challenger and previous point."""
+    from cascade.common.config import get_settings
+    from cascade.training.promotion import aliases
+
+    for alias, version in aliases(get_settings()).items():
+        typer.echo(f"{alias}: {version or '-'}")
+
+
 _FEAST_MODE = typer.Option("sim", "--mode", help="Feast project: sim or live.")
 
 

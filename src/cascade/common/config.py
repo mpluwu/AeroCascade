@@ -277,6 +277,8 @@ class TrainingSettings(_Section):
     delay_clip_min: int
     tuning: TuningSettings
     retrain_window_months: int
+    retrain_valid_months: int = Field(gt=0)
+    dataset_dir: str
     skeleton_train_days: int = Field(gt=0, lt=31)
     baseline_max_rows: int = Field(gt=0)
 
@@ -314,6 +316,7 @@ class PromotionSettings(_Section):
     max_slice_regression: float
     max_ece: float
     min_shadow_labels: int
+    min_slice_rows: int = Field(ge=0)
     initial_min_gain_vs_baseline: float
 
 
@@ -790,6 +793,7 @@ class Settings(BaseSettings):
             exclude={
                 "project": {"name", "data_dir", "reports_dir", "log_level", "log_max_depth"},
                 "features": {"backfill_workers"},
+                "training": {"dataset_dir"},
                 "kafka": {"bootstrap_servers", "replication_factor", "admin_timeout_s"},
                 "scorer": {
                     "bento_url",

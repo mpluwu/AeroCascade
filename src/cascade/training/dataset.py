@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -60,9 +60,17 @@ def check_feature_columns(columns: Iterable[str]) -> None:
 
 
 def label_snapshots(
-    snapshots: pd.DataFrame, flights: pd.DataFrame, delay_clip_min: float
+    snapshots: pd.DataFrame,
+    flights: pd.DataFrame,
+    delay_clip_min: float,
+    cutoff: datetime | None = None,
 ) -> pd.DataFrame:
-    """Join labels and apply the exclusions; return time-trigger rows with ``y_*`` columns."""
+    """Join labels and apply the exclusions; return time-trigger rows with ``y_*`` columns.
+
+    With a ``cutoff`` only labels known by then are kept: a departure label is known at the
+    flight's actual gate-out. A retrain at a cutoff thus sees exactly what an OCC would have
+    known at that moment (point-in-time applies to training too, chapter 07 section 6).
+    """
     rows = snapshots.loc[snapshots["trigger"].str.startswith("time:")]
     joined = rows.merge(
         flights[_FLIGHT_COLUMNS], on="flight_id", how="inner", validate="many_to_one"
@@ -74,13 +82,17 @@ def label_snapshots(
         & joined["act_out_utc"].notna()
         & (joined["snapshot_time"] < joined["act_out_utc"])
     )
+    if cutoff is not None:
+        keep &= joined["act_out_utc"] <= pd.Timestamp(cutoff)
     labelled = joined.loc[keep].copy()
     labelled["y_del15"] = labelled["del15"].astype(bool).astype("int8")
     labelled["y_dep_delay_min"] = labelled["dep_delay_minutes"].clip(0, delay_clip_min)
     return labelled.drop(columns=_FLIGHT_COLUMNS[1:]).reset_index(drop=True)
 
 
-def load_labelled(settings: Settings, months: Sequence[str]) -> pd.DataFrame:
+def load_labelled(
+    settings: Settings, months: Sequence[str], cutoff: datetime | None = None
+) -> pd.DataFrame:
     """Read snapshots and processed flights for the months and label them."""
     frames = []
     for month in months:
@@ -88,7 +100,7 @@ def load_labelled(settings: Settings, months: Sequence[str]) -> pd.DataFrame:
         flights = pd.read_parquet(
             processed_path(settings.data_path, month), columns=_FLIGHT_COLUMNS
         )
-        frames.append(label_snapshots(snapshots, flights, settings.training.delay_clip_min))
+        frames.append(label_snapshots(snapshots, flights, settings.training.delay_clip_min, cutoff))
     return pd.concat(frames, ignore_index=True)
 
 
@@ -180,9 +192,9 @@ _METADATA = [
 ]
 
 
-def dataset_path(data_path: Path, split: str) -> Path:
-    """Return one split's file."""
-    return data_path / "training" / f"{split}.parquet"
+def dataset_path(data_path: Path, split: str, directory: str = "training") -> Path:
+    """Return one split's file; ``directory`` is ``training.dataset_dir`` under the data dir."""
+    return data_path / directory / f"{split}.parquet"
 
 
 def month_seed(seed: int, month: str) -> list[int]:
@@ -200,7 +212,13 @@ def downcast(frame: pd.DataFrame, float_dtype: str) -> pd.DataFrame:
     return out
 
 
-def split_frame(settings: Settings, split: str, first: date, last: date | None) -> pd.DataFrame:
+def split_frame(
+    settings: Settings,
+    split: str,
+    first: date,
+    last: date | None,
+    cutoff: datetime | None = None,
+) -> pd.DataFrame:
     """Build one split from the snapshot months it spans; only ``train`` is horizon-sampled.
 
     Evaluation splits keep every time-trigger row: resampling them would change the population the
@@ -213,7 +231,7 @@ def split_frame(settings: Settings, split: str, first: date, last: date | None) 
     for month in months:
         if not snapshots_path(settings.data_path, month).is_file():
             raise FileNotFoundError(f"no snapshots for {month}: run `make features` first")
-        labelled = load_labelled(settings, [month])
+        labelled = load_labelled(settings, [month], cutoff)
         days = labelled["sched_dep_utc"].dt.date
         labelled = labelled.loc[(days >= first) & (days <= end)]
         if split == "train":
@@ -231,7 +249,7 @@ def split_frame(settings: Settings, split: str, first: date, last: date | None) 
     return frame
 
 
-def build_datasets(settings: Settings) -> dict[str, Any]:
+def build_datasets(settings: Settings, cutoff: datetime | None = None) -> dict[str, Any]:
     """Write the train, valid and test splits and a manifest; returns the manifest.
 
     Checks run on the result, not only on the code: no flight in two splits, no forbidden column
@@ -250,9 +268,9 @@ def build_datasets(settings: Settings) -> dict[str, Any]:
     manifest: dict[str, Any] = {"splits": {}, "feature_schema_version": FEATURE_SCHEMA_VERSION}
     flights: dict[str, pd.DataFrame] = {}
     for split in SPLITS:
-        frame = split_frame(settings, split, *bounds[split])
+        frame = split_frame(settings, split, *bounds[split], cutoff=cutoff)
         assert_point_in_time(frame, settings.prediction.scoring_window_min)
-        path = dataset_path(settings.data_path, split)
+        path = dataset_path(settings.data_path, split, settings.training.dataset_dir)
         with atomic_write(path) as temp:
             frame.to_parquet(temp, compression="zstd", index=False)
         manifest["splits"][split] = split_summary(frame)
@@ -264,9 +282,14 @@ def build_datasets(settings: Settings) -> dict[str, Any]:
                 assert_disjoint(flights[split], flights[other])
     except LeakageError:
         for split in SPLITS:
-            dataset_path(settings.data_path, split).unlink(missing_ok=True)
+            dataset_path(settings.data_path, split, settings.training.dataset_dir).unlink(
+                missing_ok=True
+            )
         raise
-    with atomic_write(settings.data_path / "training" / "manifest.json") as temp:
+    if cutoff is not None:
+        manifest["cutoff"] = cutoff.isoformat()
+    manifest_path = settings.data_path / settings.training.dataset_dir / "manifest.json"
+    with atomic_write(manifest_path) as temp:
         temp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
