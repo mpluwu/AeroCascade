@@ -6,15 +6,20 @@ from pathlib import Path
 import httpx
 import pandas as pd
 import pytest
+from typer.testing import CliRunner
 
+from cascade import cli
 from cascade.common.config import Settings, load_settings
 from cascade.common.http_client import HttpClient
 from cascade.ingest.bts import (
     bts_url,
     filter_zip,
+    following_month,
     ingest_month,
     interim_path,
+    is_published,
     is_valid_zip,
+    latest_month,
     month_report,
     zip_path,
 )
@@ -246,3 +251,66 @@ def test_month_report_lists_every_month_and_marks_missing_ones(tmp_path: Path) -
     assert report["month"].tolist() == ["2026-06", "2026-07"]
     assert report.loc[0, "notes"] == "missing"
     assert (report.loc[1, "raw_rows"], report.loc[1, "in_scope_rows"]) == (3, 2)
+
+
+# --- New-month probe (monthly DAG, T5.4) ---------------------------------------------------------
+
+
+def test_latest_month_reads_the_filtered_files_not_the_config(tmp_path: Path) -> None:
+    assert latest_month(tmp_path) is None
+    folder = tmp_path / "interim" / "bts_filtered"
+    folder.mkdir(parents=True)
+    for month in ("2026-08", "2025-12", "2026-07"):
+        (folder / f"{month}.parquet").write_bytes(b"")
+    assert latest_month(tmp_path) == "2026-08"
+
+
+@pytest.mark.parametrize(
+    ("month", "following"), [("2026-08", "2026-09"), ("2026-12", "2027-01"), ("2023-01", "2023-02")]
+)
+def test_following_month(month: str, following: str) -> None:
+    assert following_month(month) == following
+
+
+@pytest.mark.parametrize(("status", "published"), [(200, True), (404, False)])
+def test_is_published_asks_with_one_head(tmp_path: Path, status: int, published: bool) -> None:
+    settings = project(tmp_path)
+    seen: list[tuple[str, str]] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url)))
+        return httpx.Response(status)
+
+    with client_for(settings, httpx.MockTransport(server)) as client:
+        assert is_published(client, "2026-09") is published
+    assert seen == [("HEAD", bts_url("2026-09"))]
+
+
+def test_is_published_does_not_hide_other_refusals(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    transport = httpx.MockTransport(lambda _: httpx.Response(403))
+    with client_for(settings, transport) as client, pytest.raises(Exception, match="403"):
+        is_published(client, "2026-09")
+
+
+@pytest.mark.parametrize(("published", "exit_code"), [(True, 0), (False, cli.NOT_PUBLISHED_EXIT)])
+def test_next_month_prints_the_month_last_or_exits_99(
+    monkeypatch: pytest.MonkeyPatch, published: bool, exit_code: int
+) -> None:
+    asked: list[str] = []
+
+    def probe(_client: HttpClient, month: str) -> bool:
+        asked.append(month)
+        return published
+
+    # Real logging would point the root handler at the runner's stream, which closes on return and
+    # breaks every later test that logs (as in test_cli.py).
+    monkeypatch.setattr("cascade.common.logs.configure_logging", lambda *_a, **_k: None)
+    monkeypatch.setattr("cascade.ingest.bts.latest_month", lambda _path: "2026-08")
+    monkeypatch.setattr("cascade.ingest.bts.is_published", probe)
+    result = CliRunner().invoke(cli.app, ["ingest", "next-month"])
+    assert result.exit_code == exit_code, result.output
+    assert asked == ["2026-09"]
+    if published:
+        # The monthly DAG reads the last line of output as its XCom.
+        assert result.stdout.strip().splitlines()[-1] == "2026-09"

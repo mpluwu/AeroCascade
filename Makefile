@@ -16,6 +16,7 @@ CORE_INIT_JOBS := kafka-init minio-init
 COMPOSE_STREAM := docker compose --profile core --profile stream
 STREAM_LONG_RUNNING := bento processor scorer label-sink monitor dashboard
 COMPOSE_OBSERVE := docker compose --profile core --profile observe
+COMPOSE_AIRFLOW := docker compose --profile core --profile airflow
 OBSERVE_LONG_RUNNING := prometheus alertmanager grafana kafka-exporter
 # Long enough for a first start, which also runs MLflow's database migrations.
 UP_TIMEOUT_S ?= 300
@@ -109,14 +110,16 @@ up-observe: up-core ## Start prometheus, grafana (:3001), alertmanager, kafka-ex
 	@$(COMPOSE_OBSERVE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(OBSERVE_LONG_RUNNING) || { \
 		echo "make up-observe: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; exit 1; }
 
-up-airflow: ## Start airflow (T5.4)
-	$(call not_implemented,T5.4)
+# Builds the Airflow image (Cascade in /opt/cascade-venv, ADR-008) and waits for the API server.
+up-airflow: up-core ## Start Airflow (:8080, admin password in .env) with the Cascade DAGs; exits 0 when healthy
+	$(COMPOSE_AIRFLOW) build airflow
+	@$(COMPOSE_AIRFLOW) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) airflow || { \
+		echo "make up-airflow: airflow did not become healthy, see: make logs SERVICE=airflow" >&2; exit 1; }
 
 up-tools: ## Start kafka-ui (T7.11)
 	$(call not_implemented,T7.11)
 
-up-all: ## Start every profile (T5.4)
-	$(call not_implemented,T5.4)
+up-all: up-stream up-observe up-airflow ## Start core, stream, observe and airflow (about 8 GB)
 
 down: ## Stop and remove all compose services; volumes stay, so data is kept
 	$(COMPOSE_ALL) down

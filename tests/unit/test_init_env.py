@@ -3,6 +3,7 @@
 import ast
 import base64
 import importlib.util
+import os
 import re
 import secrets
 import stat
@@ -171,6 +172,13 @@ def test_non_secret_settings_keep_the_template_value(
         "AIRFLOW_ADMIN_USER",
     ):
         assert values[name] == template[name]
+
+
+def test_airflow_uid_is_the_user_running_it(
+    created: tuple[subprocess.CompletedProcess[str], Path],
+) -> None:
+    # The Airflow container writes data/ as this uid, so the files stay the host user's.
+    assert read_env(created[1])["AIRFLOW_UID"] == str(os.getuid())
 
 
 def test_comments_are_kept(created: tuple[subprocess.CompletedProcess[str], Path]) -> None:

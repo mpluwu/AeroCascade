@@ -253,3 +253,37 @@ def _write_interim(frame: pd.DataFrame, path: Path) -> None:
     """Write the filtered month in one atomic step."""
     with atomic_write(path) as temp:
         frame.to_parquet(temp, compression="zstd", index=False)
+
+
+# --- New-month probe (chapter 02 section 3, 07 section 7) ----------------------------------------
+
+
+def latest_month(data_path: Path) -> str | None:
+    """The newest month whose filtered Parquet exists, ``YYYY-MM``; ``None`` before any ingest.
+
+    The files on disk, not ``scope.data_end``, say how far ingestion got, so the monthly DAG moves
+    on by itself after a month is in and needs no config edit to look for the next one.
+    """
+    months = sorted(
+        path.stem for path in (data_path / "interim" / "bts_filtered").glob("*.parquet")
+    )
+    return months[-1] if months else None
+
+
+def following_month(month: str) -> str:
+    """``YYYY-MM`` of the month after ``month``."""
+    year, number = (int(part) for part in month.split("-"))
+    return f"{year + number // 12}-{number % 12 + 1:02d}"
+
+
+def is_published(client: HttpClient, month: str) -> bool:
+    """Whether BTS serves the month's zip (HEAD 200); a 404 means not published yet."""
+    from cascade.common.http_client import HttpStatusError
+
+    try:
+        client.head(bts_url(month))
+    except HttpStatusError as error:
+        if getattr(error, "status_code", None) == 404:
+            return False
+        raise
+    return True

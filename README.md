@@ -166,6 +166,30 @@ file. Grafana reads Postgres as the read-only role. The model-quality board show
 Grafana keeps its admin password in `grafana-data` from the first start on; changing
 `GRAFANA_ADMIN_PASSWORD` later does not change it (`grafana cli admin reset-admin-password` does).
 
+### Orchestration (airflow profile)
+
+```bash
+make up-airflow    # builds cascade-airflow:3.3.2 (Cascade in /opt/cascade-venv) and starts it on top of core
+```
+
+Airflow runs at `http://localhost:8080` (`airflow standalone`, LocalExecutor, metadata in the
+Postgres database `airflow`). **Dev-only login:** one admin user, `AIRFLOW_ADMIN_USER` with
+`AIRFLOW_ADMIN_PASSWORD` from `.env`; fine on localhost, not for anything reachable from outside.
+
+| DAG | Schedule | What it does |
+|---|---|---|
+| `cascade_ingest_bts_monthly` | daily 05:17 UTC | asks BTS for the month after the newest ingested one; once published: download, normalize, validate, events, statistics, features, then a tuned retrain cut at the month's end |
+| `cascade_train_challenger` | triggered | `cascade train retrain-dataset` then `train retrain` at `conf.cutoff`, then the gate |
+| `cascade_retrain_on_alert` | triggered by the monitor (REST) | the same, with the cutoff of a PerformanceDrop |
+| `cascade_evaluate_and_promote` | triggered | `cascade registry gate`; a rejection ends *skipped*, not failed |
+| `cascade_monitoring` | hourly | `cascade monitor run --all-active` |
+
+Every task is one `cascade` command ([ADR-008](docs/adr/008-airflow-calls-cli-in-isolated-venv.md)),
+so a task can be rerun by hand with the same command. The image installs the code non-editable:
+after a change under `src/`, `make up-airflow` rebuilds it. DAGs are not paused, so while Airflow
+runs it ingests a newly published BTS month and retrains on its own; `docker compose exec airflow
+airflow dags pause cascade_ingest_bts_monthly` stops that.
+
 ### Full window (Phase 2 and later)
 
 The full window (`scope.data_start` to `scope.data_end`) is a DVC pipeline (`dvc.yaml`); each step

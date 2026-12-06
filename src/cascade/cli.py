@@ -163,6 +163,40 @@ def ingest_bts(
         typer.echo(f"revised months, record them in project notes: {', '.join(revised)}")
 
 
+# Airflow's BashOperator marks a task skipped on this exit code (its skip_on_exit_code default).
+NOT_PUBLISHED_EXIT = 99
+
+
+@ingest_app.command("next-month")
+def ingest_next_month(
+    month: str | None = typer.Option(
+        None, "--month", help="Ask about this month instead of the one after the newest ingested."
+    ),
+) -> None:
+    """Print the next BTS month if BTS has published it; exit 99 when it has not yet.
+
+    The last line of output is the month alone, which the monthly DAG reads as its XCom.
+    """
+    from cascade.common.config import get_settings
+    from cascade.common.http_client import HttpClient
+    from cascade.common.logs import configure_logging
+    from cascade.ingest.bts import following_month, is_published, latest_month
+
+    configure_logging("ingest-bts")
+    settings = get_settings()
+    if month is None:
+        newest = latest_month(settings.data_path)
+        if newest is None:
+            raise typer.BadParameter("nothing ingested yet: give --month")
+        month = following_month(newest)
+    with HttpClient(settings.http, cache_dir=settings.http_cache_path) as client:
+        published = is_published(client, month)
+    if not published:
+        typer.echo(f"BTS {month} is not published yet", err=True)
+        raise typer.Exit(code=NOT_PUBLISHED_EXIT)
+    typer.echo(month)
+
+
 @ingest_app.command("metar")
 def ingest_metar(
     start: str | None = _START_OPTION,

@@ -1,4 +1,4 @@
-# Local Cascade platform: core, stream and observe profiles. Later tasks add airflow, tools and live.
+# Local Cascade platform: core, stream, observe and airflow profiles. Later tasks add tools and live.
 # Run it through make (up-core, down, ps, logs, check-core); `make env` creates the .env it reads.
 #
 # Rules kept here and enforced by tests/unit/test_compose_policy.py: pinned images, named volumes, a
@@ -543,6 +543,62 @@ services:
       start_period: 15s
     networks: [cascade]
 
+  # --- airflow profile (T5.4): `airflow standalone` with LocalExecutor and its metadata in the
+  # Postgres database `airflow`. DAG tasks call /opt/cascade-venv/bin/cascade (ADR-008) and work on
+  # the host's data/ and reports/, as the host-side CLI does. Dev-only login: one admin user whose
+  # password comes from .env (README).
+  airflow:
+    profiles: [airflow]
+    image: cascade-airflow:3.3.2
+    build:
+      context: .
+      dockerfile: infra/docker/airflow.Dockerfile
+    restart: unless-stopped
+    # The image's entrypoint passes any other first word to `airflow`; "bash" runs the script.
+    command: ["bash", "/opt/cascade-airflow-start.sh"]
+    # The host user's uid, so files the tasks write under data/ stay the host's; gid 0 is what the
+    # image expects of an arbitrary uid.
+    user: "${AIRFLOW_UID:-1000}:0"
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./configs:/opt/cascade/configs:ro
+      - ./data:/opt/cascade/data
+      - ./reports:/opt/cascade/reports
+      - airflow-logs:/opt/airflow/logs
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/airflow
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "${AIRFLOW_ADMIN_USER:?run make env}:admin"
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:?run make env}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?run make env}
+      # What the cascade CLI in the tasks reaches, by container name.
+      CASCADE__KAFKA__BOOTSTRAP_SERVERS: kafka:19092
+      CASCADE__POSTGRES__HOST: postgres
+      CASCADE__POSTGRES__PORT: "5432"
+      CASCADE__REDIS__HOST: redis
+      CASCADE__MLFLOW__TRACKING_URI: http://mlflow:5000
+      CASCADE__S3__ENDPOINT_URL: http://minio:9000
+      CASCADE__AIRFLOW__BASE_URL: http://localhost:8080
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?run make env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?run make env}
+      POSTGRES_USER: ${POSTGRES_USER:?run make env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "http://127.0.0.1:8080/api/v2/monitor/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 120s
+    networks: [cascade]
+
 volumes:
   kafka-data:
   postgres-data:
@@ -551,6 +607,7 @@ volumes:
   prometheus-data:
   alertmanager-data:
   grafana-data:
+  airflow-logs:
 
 networks:
   cascade:

@@ -32,6 +32,8 @@ _SECRET_MODE = 0o600
 _TOKEN_BYTES = 32
 _PLACEHOLDER_PREFIX = "change-me"
 _CLUSTER_ID_VARIABLE = "KAFKA_CLUSTER_ID"
+# The Airflow container writes data/ as this uid; the template's value is only a fallback.
+_HOST_UID_VARIABLE = "AIRFLOW_UID"
 # MinIO is the S3 endpoint and these are its root credentials, so each pair must stay equal.
 _TIED_TO: dict[str, str] = {
     "AWS_ACCESS_KEY_ID": "MINIO_ROOT_USER",
@@ -50,6 +52,7 @@ DATA_VOLUMES = (
 UNTIED_VOLUMES = (
     "cascade_prometheus-data",
     "cascade_alertmanager-data",
+    "cascade_airflow-logs",
 )
 _DOCKER_TIMEOUT_S = 10
 
@@ -104,6 +107,8 @@ def _fill(template: dict[str, str], known: dict[str, str]) -> tuple[dict[str, st
         if name == _CLUSTER_ID_VARIABLE:
             values[name] = _cluster_id()
             generated.append(name)
+        elif name == _HOST_UID_VARIABLE and hasattr(os, "getuid"):
+            values[name] = str(os.getuid())
         elif value.startswith(_PLACEHOLDER_PREFIX):
             values[name] = _token()
             generated.append(name)

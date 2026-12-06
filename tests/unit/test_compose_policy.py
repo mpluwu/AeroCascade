@@ -31,6 +31,7 @@ NAMED_VOLUMES = {
     "prometheus-data",
     "alertmanager-data",
     "grafana-data",
+    "airflow-logs",
 }
 # A value is a reference, never a literal, wherever a key holds one of these words.
 SECRET_KEY_PARTS = ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY")
@@ -201,6 +202,7 @@ def test_published_ports_match_the_spec_table() -> None:
         "alertmanager": ["9094"],
         "grafana": ["3001"],
         "kafka-exporter": ["9308"],
+        "airflow": ["8080"],
     }
 
 
