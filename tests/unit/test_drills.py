@@ -198,3 +198,160 @@ def test_drill_d_takes_the_month_from_the_retrain_cutoff(
     paths = drills.drill_d(settings, Reader(), "scheduled__x", "manual__y", "6")
     assert gated == [("6", True)]  # a dry run: the log never acts
     assert json.loads(paths[1].read_text(encoding="utf-8"))["month"] == "2026-09"
+
+
+# --- Drills A, B, C -----------------------------------------------------------------------------
+
+
+def metric_rows() -> pd.DataFrame:
+    day = pd.Timestamp("2026-07-15T08:00Z")
+    next_day = day + pd.Timedelta(hours=24)
+    rows = []
+    for start, drift, pr_auc in ((day, 0.6, 0.62), (next_day, 0.2, 0.45)):
+        end = start + pd.Timedelta(hours=24)
+        rows += [
+            (start, end, "share_drifted", "all", "4", "champion", drift),
+            (start, end, "pr_auc", "trigger=time", "4", "champion", pr_auc),
+            (start, end, "pr_auc_expected", "trigger=time", "4", "champion", 0.60),
+            (start, end, "pr_auc", "trigger=time", "7", "challenger", 0.10),  # shadow: ignored
+            (start, end, "base_rate", "trigger=time", "4", "champion", 0.22),
+        ]
+    for hours, stale, missing in ((0, 0.0, 0.01), (6, 0.45, 0.30)):
+        start = day + pd.Timedelta(hours=hours)
+        end = start + pd.Timedelta(hours=6)
+        rows += [
+            (start, end, "stale_metar_share", "all", None, None, stale),
+            (start, end, "missing_rate", "feature=o_vis_sm", None, None, missing),
+            (start, end, "missing_rate", "feature=sched_dep_hour_local", None, None, 0.9),
+            (start, end, "missing_rate", "feature=o_gust_kt", None, None, 0.88),  # by nature
+            (start, end, "n_predictions", "all", None, None, 500.0 + hours),
+        ]
+    columns = [
+        "window_start",
+        "window_end",
+        "metric",
+        "slice",
+        "model_version",
+        "model_alias",
+        "value",
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def drill_data(alerts: pd.DataFrame | None = None) -> drills.DrillData:
+    run = {
+        "sim_run_id": "sim-1",
+        "sim_start": pd.Timestamp("2026-07-15T00:00Z"),
+        "sim_end": pd.Timestamp("2026-07-17T12:00Z"),
+        "speed": 300.0,
+        "status": "finished",
+        "champion_version": "4",
+        "created_at": pd.Timestamp("2026-12-07T10:00Z"),
+    }
+    empty = pd.DataFrame(columns=["created_at", "severity", "rule", "message", "action", "payload"])
+    return drills.DrillData(run, metric_rows(), empty if alerts is None else alerts)
+
+
+def test_daily_table_keeps_the_champion_and_its_time_slice() -> None:
+    table = drills.daily_table(metric_rows(), "champion")
+    assert list(table["pr_auc"]) == [0.62, 0.45]
+    assert list(table["share_drifted"]) == [0.6, 0.2]
+    assert list(table["model_version"]) == ["4", "4"]
+
+
+def test_quality_table_takes_the_worst_weather_feature_only() -> None:
+    table = drills.quality_table(metric_rows())
+    assert list(table["stale_metar_share"]) == [0.0, 0.45]
+    # Neither the calendar feature nor gusts, which are missing on most reports by nature.
+    assert list(table["max_core_metar_missing_rate"]) == [0.01, 0.30]
+    assert list(table["n_predictions"]) == [500.0, 506.0]
+
+
+def test_retrain_runs_are_found_from_the_alerts_dedupe_keys() -> None:
+    alerts = pd.DataFrame(
+        [
+            (
+                pd.Timestamp("2026-12-07T10:30Z"),
+                "warn",
+                "FeatureDrift",
+                "m",
+                "notify",
+                {"dedupe_key": "FeatureDrift|sim-1|w"},
+            ),
+            (
+                pd.Timestamp("2026-12-07T10:40Z"),
+                "crit",
+                "PerformanceDrop",
+                "m",
+                "trigger_retrain",
+                json.dumps({"dedupe_key": "PerformanceDrop|sim-1|v4"}),
+            ),
+        ],
+        columns=["created_at", "severity", "rule", "message", "action", "payload"],
+    )
+    assert drills.retrain_run_ids(alerts) == ["alert__PerformanceDrop_sim-1_v4"]
+    # After the trigger the monitor rewrites the action to the run it started.
+    triggered = alerts.assign(
+        action=["notify", "airflow:cascade_retrain_on_alert:alert__PerformanceDrop_sim-1_v4"]
+    )
+    assert drills.retrain_run_ids(triggered) == ["alert__PerformanceDrop_sim-1_v4"]
+
+
+def test_a_drill_log_sets_the_expectation_beside_what_happened(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    alerts = pd.DataFrame(
+        [
+            (
+                pd.Timestamp("2026-12-07T10:30Z"),
+                "warn",
+                "StaleWeather",
+                "SFO|EWR silent",
+                "notify",
+                {},
+            )
+        ],
+        columns=["created_at", "severity", "rule", "message", "action", "payload"],
+    )
+    paths = drills.write_drill(settings, "B", drill_data(alerts), {"champion": "4"}, note="n")
+    assert [path.name for path in paths] == [
+        "drill_b.md",
+        "drill_b.json",
+        "drill_b_windows.csv",
+        "drill_b_windows.png",
+    ]
+    text = paths[0].read_text(encoding="utf-8")
+    assert "Expected (07 §8): StaleWeather alert" in text
+    assert "SFO/EWR silent" in text  # a pipe would break the markdown table
+    record = json.loads(paths[1].read_text(encoding="utf-8"))
+    assert record["alerts_by_rule"] == {"StaleWeather": 1}
+    assert set(pd.read_csv(paths[2])["window"]) == {"day", "6h"}
+    assert [asset.shows[-3:] for asset in drill_assets(settings.reports_path / "assets")] == [
+        "(B)"
+    ] * 4
+
+
+def test_a_drill_without_alerts_or_days_still_writes_its_log(tmp_path: Path) -> None:
+    settings = project(tmp_path)
+    data = drills.DrillData(drill_data().run, metric_rows().iloc[0:0], drill_data().alerts)
+    paths = drills.write_drill(settings, "A", data, {"champion": "4"})
+    text = paths[0].read_text(encoding="utf-8")
+    assert "No complete day." in text and "## Alerts\n\nNone." in text
+
+
+def test_a_run_shorter_than_a_day_has_quality_windows_only(tmp_path: Path) -> None:
+    rows = metric_rows()
+    data = drills.DrillData(
+        drill_data().run,
+        rows.loc[rows["metric"] != "share_drifted"].loc[
+            ~rows["metric"].str.startswith(("pr_auc", "base_rate"))
+        ],
+        drill_data().alerts,
+    )
+    assert drills.daily_table(data.metrics, "champion").empty
+    paths = drills.write_drill(project(tmp_path), "B", data, {"champion": "4"})
+    assert "No complete day." in paths[0].read_text(encoding="utf-8")
+
+
+def test_unknown_drills_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="drill must be one of"):
+        drills.drill_log(project(tmp_path), "E", "sim-1")

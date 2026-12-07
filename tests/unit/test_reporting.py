@@ -87,7 +87,9 @@ def test_latency_follows_the_pacing_formula_and_removes_the_clock_offset() -> No
     assert set(stats["by_trigger_p95_s"]) == {"time", "event"}
 
 
-def test_evaluation_assets_come_from_the_latest_model_that_passed_a_gate(tmp_path: Path) -> None:
+def test_evaluation_assets_come_from_the_latest_model_that_passed_the_initial_gate(
+    tmp_path: Path,
+) -> None:
     import json
     import os
 
@@ -96,12 +98,19 @@ def test_evaluation_assets_come_from_the_latest_model_that_passed_a_gate(tmp_pat
 
     settings = load_settings()
     root = settings.reports_path / "eval"
-    for index, (run, passed) in enumerate((("old", True), ("new", True), ("failed", False))):
+    runs = (
+        ("old", True, "initial"),
+        ("new", True, "initial"),
+        ("failed", False, "initial"),
+        # A retrain's holdout gate, newer still (Drill C): not the paper's evaluation.
+        ("retrain", True, "holdout"),
+    )
+    for index, (run, passed, gate) in enumerate(runs):
         report = root / run
         report.mkdir(parents=True)
         (report / "summary.md").write_text(f"# {run}\n")
         (report / "pr_curves.png").write_bytes(b"png")
-        (report / "gate.json").write_text(json.dumps({"passed": passed}))
+        (report / "gate.json").write_text(json.dumps({"passed": passed, "gate": gate}))
         os.utime(report / "gate.json", (1_000 + index, 1_000 + index))
     entries = evaluation_assets(settings, tmp_path / "assets")
     names = {entry.path.name for entry in entries}

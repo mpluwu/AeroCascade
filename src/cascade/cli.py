@@ -1035,6 +1035,33 @@ def report_data() -> None:
     typer.echo(f"{len(entries)} data report files in {settings.reports_path / 'assets' / 'data'}")
 
 
+@report_app.command("drill")
+def report_drill(
+    drill: str = typer.Option(..., "--drill", help="A, B or C (07 §8)."),
+    sim_run_id: str = typer.Option(..., "--sim-run-id", help="The drill's simulation run."),
+    airflow: bool = typer.Option(
+        True, "--airflow/--no-airflow", help="Add the retrains its alerts started (Airflow API)."
+    ),
+    note: str = typer.Option("", "--note", help="One line for the log."),
+) -> None:
+    """Write a drill's log from its sim run: alerts, window metrics, a figure, retrains started."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.monitoring.airflow import AirflowClient
+    from cascade.reporting.drills import drill_log
+
+    configure_logging("report-drill", level="WARNING")
+    settings = get_settings()
+    client = AirflowClient.from_settings(settings) if airflow else None
+    try:
+        paths = drill_log(settings, drill.upper(), sim_run_id, client, note)
+    finally:
+        if client is not None:
+            client.close()
+    for path in paths:
+        typer.echo(str(path))
+
+
 @report_app.command("drill-d")
 def report_drill_d(
     monthly_run: str = typer.Option(

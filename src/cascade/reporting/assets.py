@@ -293,17 +293,24 @@ EVALUATION_FILES = {
 
 
 def evaluation_assets(settings: Settings, assets: Path) -> list[Asset]:
-    """Copy the evaluation of the latest model that passed a gate into ``assets/eval``.
+    """Copy the evaluation of the latest model that passed the initial gate into ``assets/eval``.
 
     The report is the one ``cascade train model`` wrote; ``gate.json`` beside it marks a model that
-    passed. Nothing is recomputed here, so the assets match what MLflow holds for that run.
+    passed. Nothing is recomputed here, so the assets match what MLflow holds for that run. Only
+    the initial gate counts (05 section 5: the fixed test period, against the baselines): a
+    retrain's holdout gate (07 section 6) grades one month, and a drill can pass it with a model
+    that is rolled back afterwards (Drill C), which must not replace the paper's evaluation.
     """
     import shutil
+
+    def initial_pass(path: Path) -> bool:
+        decision = json.loads(path.read_text(encoding="utf-8"))
+        return bool(decision.get("passed")) and decision.get("gate", "initial") == "initial"
 
     passed = [
         path.parent
         for path in (settings.reports_path / "eval").glob("*/gate.json")
-        if json.loads(path.read_text(encoding="utf-8")).get("passed")
+        if initial_pass(path)
     ]
     if not passed:
         return []

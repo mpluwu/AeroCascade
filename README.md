@@ -192,8 +192,10 @@ airflow dags pause cascade_ingest_bts_monthly` stops that. `cascade_evaluate_and
 by a human decision (project notes, 2026-12-07): new-month models now see the replay months,
 so a gate pass waits for a person.
 
-Drill logs (`docs/spec/07` §8) go to `reports/assets/drills/`; Drill D's comes from Airflow's REST
-API: `uv run cascade report drill-d --monthly-run RUN --retrain-run RUN --challenger N`.
+Drill logs (`docs/spec/07` §8) go to `reports/assets/drills/`: `uv run cascade report drill
+--drill A --sim-run-id SIM` reads a drill's sim run back from Postgres (alerts, window metrics) and
+the retrains its alerts started from Airflow; Drill D's comes from Airflow's REST API:
+`uv run cascade report drill-d --monthly-run RUN --retrain-run RUN --challenger N`.
 
 ### Full window (Phase 2 and later)
 
