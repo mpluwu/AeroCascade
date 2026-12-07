@@ -119,7 +119,7 @@ up-airflow: up-core ## Start Airflow (:8080, admin password in .env) with the Ca
 up-tools: ## Start kafka-ui (T7.11)
 	$(call not_implemented,T7.11)
 
-up-all: up-stream up-observe up-airflow ## Start core, stream, observe and airflow (about 8 GB)
+up-all: up-stream up-observe up-airflow ## Start core, stream, observe and airflow (6 GB at rest, about 13 GB in a retrain)
 
 down: ## Stop and remove all compose services; volumes stay, so data is kept
 	$(COMPOSE_ALL) down
