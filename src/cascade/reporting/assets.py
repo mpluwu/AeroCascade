@@ -319,6 +319,27 @@ def evaluation_assets(settings: Settings, assets: Path) -> list[Asset]:
     return entries
 
 
+# What each kind of file of a drill log shows (07 section 8, cascade.reporting.drills).
+DRILL_FILES = {
+    ".md": "drill log: runs, timings, decisions and the commands to reproduce them",
+    ".json": "the drill log's record, machine-readable",
+    ".csv": "the numbers of the drill's figure",
+    ".png": "the drill's figure",
+}
+
+
+def drill_assets(assets: Path) -> list[Asset]:
+    """List the drill logs written so far (``cascade report drill-*``); nothing is recomputed."""
+    folder = assets / "drills"
+    if not folder.is_dir():
+        return []
+    return [
+        Asset(path, f"{DRILL_FILES[path.suffix]} ({path.stem.split('_')[1].upper()})")
+        for path in sorted(folder.glob("drill_*"))
+        if path.suffix in DRILL_FILES
+    ]
+
+
 def build_assets(settings: Settings) -> list[Asset]:
     """Write every asset available so far and the manifest that lists them."""
     assets = settings.reports_path / "assets"
@@ -377,6 +398,7 @@ def build_assets(settings: Settings) -> list[Asset]:
                 "compared (make parity)",
             )
         )
+    entries += drill_assets(assets)
     lines = [
         "# Report assets",
         "",

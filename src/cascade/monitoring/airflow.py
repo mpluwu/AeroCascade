@@ -89,6 +89,28 @@ class AirflowClient:
             )
         return str(response.json().get("dag_run_id", dag_run_id))
 
+    def _get(self, path: str) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self.token()}"}
+        try:
+            response = self._client.get(path, headers=headers)
+        except httpx.HTTPError as error:
+            raise AirflowError(f"Airflow unreachable: {type(error).__name__}") from error
+        if response.status_code != 200:
+            raise AirflowError(f"GET {path} refused: HTTP {response.status_code}")
+        body = response.json()
+        if not isinstance(body, dict):
+            raise AirflowError(f"GET {path} returned {type(body).__name__}, not an object")
+        return body
+
+    def dag_run(self, dag_id: str, dag_run_id: str) -> dict[str, Any]:
+        """One DAG run: state, start and end, run type, conf (drill logs read it)."""
+        return self._get(f"/api/v2/dags/{dag_id}/dagRuns/{dag_run_id}")
+
+    def task_instances(self, dag_id: str, dag_run_id: str) -> list[dict[str, Any]]:
+        """The run's task instances, each with ``task_id``, ``state``, start, end, duration."""
+        body = self._get(f"/api/v2/dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances")
+        return list(body.get("task_instances", []))
+
     def close(self) -> None:
         """Close the connection pool."""
         self._client.close()

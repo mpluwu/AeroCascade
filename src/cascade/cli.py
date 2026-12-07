@@ -1035,6 +1035,36 @@ def report_data() -> None:
     typer.echo(f"{len(entries)} data report files in {settings.reports_path / 'assets' / 'data'}")
 
 
+@report_app.command("drill-d")
+def report_drill_d(
+    monthly_run: str = typer.Option(
+        ..., "--monthly-run", help="Run id of cascade_ingest_bts_monthly that built the month."
+    ),
+    retrain_run: str = typer.Option(
+        ..., "--retrain-run", help="Run id of cascade_train_challenger it triggered."
+    ),
+    challenger: str = typer.Option(
+        ..., "--challenger", help="The version that retrain registered."
+    ),
+    note: str = typer.Option("", "--note", help="One line for the log, e.g. a human decision."),
+) -> None:
+    """Write Drill D's log (07 §8): runs and task times from Airflow, volume, a dry-run gate."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.monitoring.airflow import AirflowClient
+    from cascade.reporting.drills import drill_d
+
+    configure_logging("report-drill", level="WARNING")
+    settings = get_settings()
+    client = AirflowClient.from_settings(settings)
+    try:
+        paths = drill_d(settings, client, monthly_run, retrain_run, challenger, note)
+    finally:
+        client.close()
+    for path in paths:
+        typer.echo(str(path))
+
+
 @kafka_app.command("create-topics")
 def kafka_create_topics() -> None:
     """Make the broker match the config: create what is missing, align retention.

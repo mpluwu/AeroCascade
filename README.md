@@ -188,7 +188,12 @@ Every task is one `cascade` command ([ADR-008](docs/adr/008-airflow-calls-cli-in
 so a task can be rerun by hand with the same command. The image installs the code non-editable:
 after a change under `src/`, `make up-airflow` rebuilds it. DAGs are not paused, so while Airflow
 runs it ingests a newly published BTS month and retrains on its own; `docker compose exec airflow
-airflow dags pause cascade_ingest_bts_monthly` stops that.
+airflow dags pause cascade_ingest_bts_monthly` stops that. `cascade_evaluate_and_promote` is paused
+by a human decision (project notes, 2026-12-07): new-month models now see the replay months,
+so a gate pass waits for a person.
+
+Drill logs (`docs/spec/07` §8) go to `reports/assets/drills/`; Drill D's comes from Airflow's REST
+API: `uv run cascade report drill-d --monthly-run RUN --retrain-run RUN --challenger N`.
 
 ### Full window (Phase 2 and later)
 
