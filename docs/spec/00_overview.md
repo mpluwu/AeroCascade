@@ -114,7 +114,7 @@ any personal data; recovery optimization (swap/cancel decisions); any safety-of-
 | 011 | BentoML loads models from the MLflow alias at runtime (hot swap) instead of baking one model into the image; trade-off: immutability vs fast promotion. |
 | 012 | Frozen MinIO image: `bitnamilegacy/minio:2025.7.23-debian-12-r5`, because the upstream images were withdrawn. Accepted and implemented in T0.3. |
 
-## 9. Course timeline (drives the task list)
+## 9. Course timeline
 | Date (2026–27) | Milestone | What the system must provide |
 |---|---|---|
 | Fri 13 Nov | Individual BentoML class talk (separate from the project) | — |

@@ -42,12 +42,12 @@ section.
 ## 3. Risk register
 | # | Risk | Likelihood | Impact | Mitigation | Owner role |
 |---|---|---|---|---|---|
-| R1 | Scope too large for 7 weeks | high | high | walking skeleton first; strict P0/P1/P2; weekly scope check against the task list | all |
+| R1 | Scope too large for 7 weeks | high | high | walking skeleton first; strict P0/P1/P2; weekly scope check | all |
 | R2 | Integration failures late in the term | medium | high | end-to-end skeleton by 19 Nov; `make smoke` in CI; integration tests nightly | OPS |
 | R3 | Laptop resources (RAM) | medium | medium | compose profiles; training outside containers; float32 + sampling | OPS |
 | R4 | External API changes or outages | medium | medium | caching, manifests, raw archives, fixtures; ingestion done early | DATA |
 | R5 | Leakage inflating results | medium | high | chapter 04 §10 guards; reviewers check every new feature | MODEL |
-| R6 | Library API changes (Evidently, Feast, Airflow 3, MLflow 3) | high | medium | verify against installed versions; adapters isolate library calls; project notes log | all |
+| R6 | Library API changes (Evidently, Feast, Airflow 3, MLflow 3) | high | medium | verify against installed versions; adapters isolate library calls | all |
 | R7 | Demo-day failure | medium | high | rehearsals, `make demo`, recorded backup, DB snapshot | OPS |
 | R8 | A team member cannot explain a module at Demo Day | medium | high | CODEOWNERS per module; each owner reviews and walks through their module before each milestone | all |
 | R9 | BTS new month late | low | low | drills A–C do not depend on it; D runs when data appears | DATA |

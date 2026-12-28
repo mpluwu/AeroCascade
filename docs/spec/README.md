@@ -2,8 +2,8 @@
 
 Cascade is a weather-aware flight-delay propagation risk platform built for the İTÜ YZV448E MLOps
 final project. External facts (APIs, versions, data availability) were checked on 2026-11-04/05.
-Re-verify them at implementation time; when reality differs, follow reality and log it in
-project notes. v1.1 applies the decisions recorded there after the first pre-flight checks
+Re-verify them at implementation time; when reality differs, follow reality and record it
+in an ADR. v1.1 applies the decisions made after the first pre-flight checks
 against the real services.
 
 ## Reading order

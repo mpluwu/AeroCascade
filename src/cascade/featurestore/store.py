@@ -18,7 +18,7 @@ writes in simulated-time order.
 each row stamped with the start of its month, the moment those numbers were knowable.
 ``materialize`` with an explicit ``as_of`` then loads the month containing that instant, which is
 what a historical sim needs; ``materialize-incremental`` would use wall-clock time and load the
-latest month instead (the "to verify" row in project notes).
+latest month instead.
 """
 
 from __future__ import annotations

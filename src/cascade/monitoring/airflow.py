@@ -4,7 +4,7 @@ Airflow 3 replaced the old basic-auth REST API with JWTs: a client posts its use
 password to ``/auth/token`` and sends the returned ``access_token`` as a Bearer token. A DAG run
 is then ``POST /api/v2/dags/{dag_id}/dagRuns``, whose body requires ``logical_date`` (``null``
 lets Airflow pick it) and takes ``dag_run_id``, ``conf`` and ``note``. Both were read from the
-OpenAPI document shipped in ``apache/airflow:3.3.2-python3.11`` (project notes).
+OpenAPI document shipped in ``apache/airflow:3.3.2-python3.11``.
 
 The run id is chosen here, from the alert, so a retried trigger asks for the same run and gets
 HTTP 409 instead of a second retraining; 409 is therefore treated as success.

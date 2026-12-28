@@ -12,7 +12,7 @@ Both numbers come from the training run (``cascade train model`` logs them), so 
 MLflow and nothing is recomputed. Thresholds were fixed before the test split was looked at;
 nothing is tuned on test. The decision is recorded as JSON in the version's ``gate_decision`` tag,
 on the run and in ``reports/eval/{run_id}/gate.json``. A failed gate moves no alias: the version
-stays ``challenger`` and a person decides what happens next (project conventions, ask first).
+stays ``challenger`` and a person decides what happens next.
 
 Later promotions (champion against challenger on a holdout month, chapter 07 section 6) are T5.5.
 """

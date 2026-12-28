@@ -1,6 +1,6 @@
 """The ADR files and the list in 00 section 8 must agree.
 
-project conventions names that table as the ADR list, and code comments cite ADRs by number, so a number with
+That table is the ADR list, and code comments cite ADRs by number, so a number with
 no file, or a file the list does not know, leaves a reader at a dead end. The check on quoted
 wording keeps a proposed ADR honest: until someone implements it, it may only repeat what the spec
 plans.

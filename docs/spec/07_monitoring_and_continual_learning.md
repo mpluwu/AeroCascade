@@ -42,7 +42,7 @@ Datasources: Prometheus and Postgres (`cascade` DB, read-only user).
 ## 4. Monitor job — `cascade monitor run --sim-run-id ID | --all-active`
 Runs every few wall-clock minutes in the `monitor` service during simulations, and hourly in
 Airflow.
-- **Windows** (decided 2026-11-08 from measurements, project notes): tumbling windows on
+- **Windows** (decided 2026-11-08 from measurements): tumbling windows on
   `snapshot_time`, aligned to `monitoring.window_offset_hours` (08:00 UTC, the overnight lull of
   the US operating day). Data quality uses `window_hours` (6 h) so a broken feed shows within
   hours; drift and performance use `report_window_hours` (24 h), because 6-hour windows swing with

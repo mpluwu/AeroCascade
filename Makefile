@@ -30,7 +30,7 @@ AS_OF ?=
 SIM_RUN_ID ?=
 
 # A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
-not_implemented = @echo "make $@: not implemented yet, delivered by $(1) (see the task list)" >&2; exit 1
+not_implemented = @echo "make $@: not implemented yet (planned as $(1))" >&2; exit 1
 
 .PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
 	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \

@@ -6,8 +6,7 @@ with only the base dependencies. Heavy libraries (pandas, LightGBM, MLflow, ...)
 never be imported at module level here. A command imports what it needs inside its own function,
 which keeps ``cascade --help`` working everywhere and fast.
 
-Each group's help text names the task in the task list that delivers its commands. Until then a
-group holds no commands and prints its help.
+A group with no commands yet prints its help.
 """
 
 from __future__ import annotations
@@ -160,7 +159,7 @@ def ingest_bts(
         report.to_csv(temp, index=False)
     typer.echo(f"month report: {path}")
     if revised:
-        typer.echo(f"revised months, record them in project notes: {', '.join(revised)}")
+        typer.echo(f"revised months, record them: {', '.join(revised)}")
 
 
 # Airflow's BashOperator marks a task skipped on this exit code (its skip_on_exit_code default).
@@ -507,7 +506,7 @@ def registry_initial_gate(
     typer.echo(gate_report(decision))
     typer.echo(f"decision recorded in MLflow (version and run tag gate_decision) and {path}")
     if not decision.passed:
-        typer.echo("Gate failed: no alias moved. Report it (project conventions).", err=True)
+        typer.echo("Gate failed: no alias moved. A person decides what happens next.", err=True)
         raise typer.Exit(code=1)
 
 

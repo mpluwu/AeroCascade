@@ -54,7 +54,7 @@ CarrierDelay, WeatherDelay, NASDelay, SecurityDelay, LateAircraftDelay`
 **Processed flights schema** (`data/processed/flights/...`)
 | Column | Type | Notes |
 |---|---|---|
-| flight_id | str | see project conventions conventions |
+| flight_id | str | `{flight_date}_{carrier}_{flight_number}_{origin}_{dest}_{crs_dep_hhmm}` |
 | flight_date_local | date | FlightDate (origin local date) |
 | carrier, flight_number, tail_number | str | tail nullable |
 | origin, dest, origin_tz, dest_tz | str | IANA tz from reference |
@@ -83,7 +83,7 @@ CarrierDelay, WeatherDelay, NASDelay, SecurityDelay, LateAircraftDelay`
 Rows failing row-level critical checks go to `data/quarantine/bts/...` with a reason column.
 
 **Revisions:** BTS sometimes republishes months. The manifest stores sha256; when a re-download
-differs, re-ingest that month, bump the data version (DVC) and log it in project notes.
+differs, re-ingest that month, bump the data version (DVC) and record the revision.
 
 ## 4. Airports reference and weather-station mapping (P0)
 1. `airportsdata.load('IATA')` gives `icao, iata, lid, name, city, subd, country, lat, lon, tz`

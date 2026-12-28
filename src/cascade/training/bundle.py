@@ -13,8 +13,8 @@ Rules applied on every prediction:
 * a request built for another feature schema is refused (``SchemaMismatchError``): another schema
   version, another schema hash (the category lists differ), or a missing feature column. A silently
   misaligned vector gives confident wrong scores;
-* the quantile models carry no monotone constraint (LightGBM refuses one for this objective, see
-  project notes), so ``q50 >= 0`` and ``q90 >= q50`` are enforced here;
+* the quantile models carry no monotone constraint (LightGBM refuses one for this
+  objective), so ``q50 >= 0`` and ``q90 >= q50`` are enforced here;
 * the calibrated probability is clipped to [0, 1].
 
 ``explain`` (on the unwrapped model, ``model.unwrap_python_model().explain``) returns the top-k

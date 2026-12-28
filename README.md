@@ -5,8 +5,8 @@ Center, built only on public US data: BTS On-Time Performance and airport weathe
 replays history through Kafka as if it were live, keeps per-aircraft rotation state, scores each
 flight with a calibrated LightGBM model and monitors the result.
 
-This is the İTÜ YZV448E MLOps final project. The system is being built phase by phase; the backlog
-is in the project's task list.
+This is the İTÜ YZV448E MLOps final project. The design is documented chapter by chapter in
+[`docs/spec/`](docs/spec/README.md).
 
 ## Quickstart
 
@@ -189,7 +189,7 @@ so a task can be rerun by hand with the same command. The image installs the cod
 after a change under `src/`, `make up-airflow` rebuilds it. DAGs are not paused, so while Airflow
 runs it ingests a newly published BTS month and retrains on its own; `docker compose exec airflow
 airflow dags pause cascade_ingest_bts_monthly` stops that. `cascade_evaluate_and_promote` is paused
-by a human decision (project notes, 2026-12-07): new-month models now see the replay months,
+by a human decision (2026-12-07): new-month models now see the replay months,
 so a gate pass waits for a person.
 
 Drill logs (`docs/spec/07` §8) go to `reports/assets/drills/`: `uv run cascade report drill
@@ -257,8 +257,7 @@ The full precedence order is in [`docs/spec/08_infrastructure_ci_testing.md`](do
 
 ## Documentation
 
-Start with the specification at [`docs/spec/README.md`](docs/spec/README.md). Recorded decisions and
-deviations from it are in the project notes. Design decisions with their
+Start with the specification at [`docs/spec/README.md`](docs/spec/README.md). Design decisions with their
 trade-offs are in [`docs/adr/`](docs/adr/); most are still `proposed` and get completed as they are
 implemented. Operating the platform (start and stop, simulations, a new month, promotion and
 rollback, what to do about each alert, common failures) is in [`docs/runbook.md`](docs/runbook.md).

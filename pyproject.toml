@@ -47,7 +47,7 @@ serve = [
     "pandas>=2,<3",
     "prometheus-client>=0.20,<1",
     "pyarrow>=21,<27",
-    "redis>=5,<8", # Feast's online store for /what_if (project notes, Feast and Redis)
+    "redis>=5,<8", # Feast's online store for /what_if
     "scikit-learn>=1.5,<2",
 ]
 train = [

@@ -1,4 +1,4 @@
-"""Per-model alert calibration from the model's own test period (decided 2026-11-08, project notes).
+"""Per-model alert calibration from the model's own test period (decided 2026-11-08).
 
 The spec's first rules compared every window with one number per model: PerformanceDrop with
 the pooled test PR-AUC, FeatureDrift with Evidently's default threshold of 0.1. Measured on the

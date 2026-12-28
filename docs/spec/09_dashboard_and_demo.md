@@ -2,7 +2,7 @@
 
 ## 1. Dashboard (Streamlit, `cascade.dashboard.app`, port 8501)
 Reads Postgres (read-only user), Feast online stores and BentoML. Feast is read through BentoML's
-`/airport_state` (T4.7), so the dashboard image carries no Feast client (project notes). Refreshes every
+`/airport_state` (T4.7), so the dashboard image carries no Feast client. Refreshes every
 `dashboard.refresh_seconds` (use the Streamlit auto-rerun mechanism of the installed version,
 e.g. fragments with a run interval). A header shows the active sim run, the sim clock, speed,
 champion/challenger versions and open alerts.

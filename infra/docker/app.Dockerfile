@@ -35,7 +35,7 @@ RUN extra_flags=""; \
 
 FROM python:3.11-slim AS runtime
 
-# LightGBM needs libgomp at import time, and python:3.11-slim does not have it (project notes).
+# LightGBM needs libgomp at import time, and python:3.11-slim does not have it.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*

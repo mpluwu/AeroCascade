@@ -3,8 +3,7 @@
 # the two together. No step starts docker: `make test-integration` needs running services and stays
 # out of this file.
 #
-# The project has no remote yet (project notes, "Repo and team"), so this file has only been
-# validated with actionlint and by running `make ci` in a fresh clone, never on GitHub itself.
+# `make ci` runs the same steps locally in a fresh clone.
 name: CI
 
 on:
@@ -36,7 +35,7 @@ jobs:
           version: "0.13.7"
           enable-cache: true
 
-      # `import lightgbm` fails without this on Ubuntu 24.04 (project notes, "Env: system libs").
+      # `import lightgbm` fails without this on Ubuntu 24.04.
       - name: Install system libraries
         run: |
           sudo apt-get update

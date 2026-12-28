@@ -179,7 +179,7 @@ services:
       MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/mlflow
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       # Runs and artifacts do not use the server's job runner. It serves GenAI features Cascade does
-      # not have, and it costs about 1.5 GiB of idle memory (measured; see project notes).
+      # not have, and it costs about 1.5 GiB of idle memory (measured).
       MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
       # From the MinIO variables, not the AWS_* ones: compose lets a shell variable beat .env, so a real
       # AWS key exported in a terminal would reach this container, which MinIO would then refuse anyway.
@@ -486,7 +486,7 @@ services:
   grafana:
     profiles: [observe]
     # Not the -slim tag: in Grafana 13 the Prometheus and PostgreSQL datasources are bundled plugins,
-    # and slim leaves them out, so it would need a download at first start (project notes).
+    # and slim leaves them out, so it would need a download at first start.
     image: grafana/grafana:13.2.5
     restart: unless-stopped
     ports: ["127.0.0.1:3001:3000"]

@@ -124,7 +124,7 @@ promotion:
   min_slice_rows: 500          # a slice with fewer holdout rows at h=120 is reported, not gated
   initial_min_gain_vs_baseline: 0.01
 
-monitoring:                    # windows and rules decided 2026-11-08 (project notes)
+monitoring:                    # windows and rules decided from measurements, 2026-11-08
   window_hours: 6              # data-quality windows: stale METAR, missing features, dead letters
   report_window_hours: 24      # drift and performance windows: one operating day
   window_offset_hours: 8       # windows start at 08:00 UTC (01:00 PT, 04:00 ET), the overnight lull

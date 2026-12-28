@@ -5,7 +5,7 @@ FROM apache/airflow:3.3.2-python3.11
 
 USER root
 
-# LightGBM needs libgomp at import time (project notes), as in the app image.
+# LightGBM needs libgomp at import time, as in the app image.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*

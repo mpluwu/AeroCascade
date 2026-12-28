@@ -189,7 +189,7 @@ BTS months from `scope.stats_start` up to `scope.data_start` are ingested for th
    `max_source_time ≤ snapshot_time`.
 3. **Metamorphic "future perturbation" test:** change or delete any event with
    `available_at > snapshot_time` → that snapshot's features are byte-identical.
-4. **Column guard:** the training dataset builder fails if a forbidden column (project conventions rule 2)
+4. **Column guard:** the training dataset builder fails if a forbidden column (an outcome of the flight being predicted)
    or any `y_*` column appears among feature columns.
 5. **Split guard:** no `flight_id` in two splits; statistics only from months before M.
 6. **Early-departure guard:** drop snapshots with `snapshot_time ≥ act_out_utc`.
@@ -204,7 +204,7 @@ BTS months from `scope.stats_start` up to `scope.data_start` are ingested for th
   - `route_stats`, `origin_hour_stats`, `airport_stats` (entity airport: `origin_min_turn_min`):
     FileSource over `data/features/stats/...`; ttl 62 days;
     loaded with `cascade feast materialize --as-of T` (explicit dates, not wall time) after
-    `make stats` and `cascade feast export-stats` (project notes, Feast rows).
+    `make stats` and `cascade feast export-stats`.
 - Two configs with the same definitions: `feature_store.sim.yaml` (project `cascade_sim`, Redis
   db 0) and `feature_store.live.yaml` (project `cascade_live`, Redis db 1).
   The sim project sets `skip_dedup: true`, so a run replaying an earlier day overwrites the last run.

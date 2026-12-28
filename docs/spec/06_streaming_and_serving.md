@@ -105,7 +105,7 @@ BentoML provides `/healthz`, `/livez`, `/readyz` and `/metrics`.
   `bentoml build` + `bentoml containerize` (needs docker buildx). Fallback
   the app image built with `EXTRAS=serve` (`cascade-app:serve`, T1.8) running
   `bentoml serve cascade.serving.service:CascadeScorer --port 3000`. In use since T1.8: it installs
-  from `uv.lock`; the BentoML image route is a decision for the team (project notes).
+  from `uv.lock`; the BentoML image route is a decision for the team.
 - Models load from the registry at runtime (ADR-011), so the container needs MLflow and MinIO
   connection settings via env.
 

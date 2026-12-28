@@ -7,7 +7,7 @@ platform decided, and the commands that reproduce it. Files go to ``reports/asse
 Drill D (T5.7) is the real new BTS month. The monthly DAG's run and the retrain it triggered are
 read back from Airflow's REST API, the month's volume from the files the run wrote, and the gate
 decision is recomputed as a dry run, so the log shows what the gate decided whether or not a human
-let it act (the promotion DAG is paused by a human decision, project notes 2026-12-07).
+let it act (the promotion DAG is paused by a human decision, 2026-12-07).
 """
 
 from __future__ import annotations

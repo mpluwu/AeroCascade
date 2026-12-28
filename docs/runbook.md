@@ -3,7 +3,7 @@
 How to run, watch and repair the platform on one machine (chapter 07 §9). Commands run from the
 repository root in WSL. The README explains what each part is; this page says what to do.
 
-**State on 2026-12-07.** Champion `cascade-del15` v4 by human decision (project notes),
+**State on 2026-12-07.** Champion `cascade-del15` v4 by human decision,
 `cascade_evaluate_and_promote` paused in Airflow, `scope.data_end` 2026-08 while 2026-09 is in
 `data/`. Check the live state with `uv run cascade registry aliases` before acting on it.
 
@@ -159,7 +159,7 @@ calibration expects for the day's base rate, on 2 consecutive days. **Action:** 
 and model version, with the cutoff at the simulated time of the alert.
 - **Check:** the alert's payload (both days, actual and expected); Grafana *Model quality & drift*;
   whether BaseRateShift fired too. On heavy-delay days the expectation is high: above a base rate of
-  about 0.48 the linear expectation passes 1 (project notes, Drills A, B, C).
+  about 0.48 the linear expectation passes 1 (seen in Drill C).
 - **Next:** the retrain takes about 14 minutes. Its gate waits queued while the promotion DAG is
   paused (section 3); decide with `cascade registry gate --dry-run --challenger N`.
 - **If Airflow is down:** the alert keeps its trigger action and later passes retry. The run id
@@ -205,7 +205,7 @@ problems; their payload holds the versions and the reason.
 | Simulation results | Postgres `cascade.sim_runs`, `predictions`, `monitoring_metrics`, `drift_reports`, `alerts` |
 | Data | `data/` (raw, interim, processed, events, features, training, retrain/`<cutoff>`), DVC in MinIO |
 | Reports | `reports/eval/{run_id}/` per model, `reports/assets/` with `MANIFEST.md` (`make report-assets`) |
-| Decisions and deviations | project notes, `docs/adr/` |
+| Decisions and deviations | `docs/adr/` |
 
 ## 7. Common failures and fixes
 

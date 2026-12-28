@@ -7,7 +7,7 @@ Cascade needs an S3-compatible object store for MLflow artifacts, the DVC remote
 (01 §4), and the spec planned on MinIO. The pre-flight check on 2026-11-05 found no image to pin:
 `minio/minio` and `minio/mc` were gone from Docker Hub (its API answered "object not found"),
 `quay.io/minio/*` required authentication, and the GitHub repository was archived as no longer
-maintained (project notes "Infra: MinIO"). 08 §1 requires a pinned tag for every service, so
+maintained. 08 §1 requires a pinned tag for every service, so
 T0.3 could not start without a choice.
 
 ## Decision
@@ -26,7 +26,7 @@ The upstream MinIO images were not an option, for the reasons in Context.
 What T0.3 verified, on the running stack:
 - `minio-init` creates the buckets `mlflow-artifacts`, `dvc` and `reports`, and `make check-core`
   confirms all three exist (`check_minio` in `src/cascade/common/health.py`). If that job fails,
-  `make up-core` exits non-zero (project notes "Infra: `up --wait`").
+  `make up-core` exits non-zero.
 - The MLflow round trip works: `make check-core` logs an artifact through the tracking server, reads
   the object straight from S3 and compares the bytes (`artifact_round_trip` in the same file).
 - A marker in MinIO survived `docker compose down` without `-v` followed by `make up-core`

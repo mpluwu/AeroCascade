@@ -6,8 +6,8 @@
    with the same run id is not a second run, and the run succeeds.
 4. ``airflow dags test`` runs the monitoring DAG in-process.
 
-The heavy DAGs (a retrain, a new BTS month) were run once by hand and recorded in
-project notes; a test suite that retrains a model on every run would not be run.
+The heavy DAGs (a retrain, a new BTS month) were run once by hand (Drills C
+and D); a test suite that retrains a model on every run would not be run.
 """
 
 from __future__ import annotations

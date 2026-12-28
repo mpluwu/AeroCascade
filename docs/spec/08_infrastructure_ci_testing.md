@@ -49,7 +49,7 @@ you pin, and set a fixed `CLUSTER_ID`):
   `MLFLOW_BACKEND_STORE_URI` and never an argument. `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` drops
   a job runner Cascade does not use (see §5).
 - `make up-core` does not hand everything to `up --wait`, which misjudges a one-shot job with no
-  dependents in both directions (project notes). `--wait` gets the long-running services, and
+  dependents in both directions. `--wait` gets the long-running services, and
   `docker compose wait` reports each init job's real exit code.
 
 ## 2. Images

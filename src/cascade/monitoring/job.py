@@ -1,8 +1,8 @@
 """The monitor job: ``cascade monitor run --sim-run-id ID | --all-active`` (chapter 07 §4).
 
 One pass looks at each sim run, works out which of its windows are closed or complete on the
-run's own simulated clock, and computes only what is missing. Two window lengths are used, as the
-human decided on 2026-11-08 after the measurements in project notes:
+run's own simulated clock, and computes only what is missing. Two window lengths are used, as
+decided on 2026-11-08 after measuring both on real windows:
 
 * **quality** on short windows (``monitoring.window_hours``, 6 h), as soon as one closes: stale
   METAR share, missing rate per feature, dead letters. A broken weather feed shows within hours.

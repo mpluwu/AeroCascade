@@ -10,7 +10,7 @@
 #   teammate can pull exactly the data a model was trained on (golden rule 7).
 #
 # Validation runs inside the normalize stages: a partition is written only if its critical rules
-# pass, so there is no separate validate stage (project notes).
+# pass, so there is no separate validate stage.
 vars:
   - configs/default.yaml:scope
 

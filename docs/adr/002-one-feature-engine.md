@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 The same features are needed in three places: batch backfill for training, the streaming processor
-for scoring, and the what-if API (project conventions golden rule 4, 04 §9). A feature computed differently in
+for scoring, and the what-if API (04 §9). A feature computed differently in
 any of them means a model is served inputs it was not trained on. 00 §4 therefore targets exact
 batch vs streaming parity on fixture days, and 03 §5 defines one processing semantics for both
 modes. The engine is pure Python with in-memory state (01 §3) and reaches events through a bus
@@ -31,7 +31,7 @@ What the spec already states:
   ordering, and expects identical features and triggers (08 §7).
 - A feature must not depend on how much history the engine holds, which is why
   `rotation.chain_lookback_hours` bounds the upstream features and `replay.warmup_hours` is 48
-  (04 §5, project notes "Features: chains and warm-up").
+  (04 §5).
 
 From the implementation (T4.2, 2026-11-08):
 - Parity is checked on every feature, exactly: `cascade.stream.parity` compares keys, all 70

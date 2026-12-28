@@ -28,8 +28,7 @@ T3.8 (`src/cascade/training/model.py`):
   best of them on test PR-AUC at h=120 by ≥ 0.01 (05 §6).
 - Platt scaling: compared with isotonic when a horizon has fewer than 1,000 positives, and the
   better one on validation is kept (05 §3).
-- Monotone quantile models through a custom pinball objective: a P2 option (project notes
-  "Model: quantiles").
+- Monotone quantile models through a custom pinball objective: a P2 option.
 - Refit after tuning: the best trial's own booster is kept instead, which saves a full fit
   (3 to 9 minutes) and is identical because training is deterministic.
 - Separate binned datasets for the quantile models: rejected, the classifier's are reused with the
@@ -41,7 +40,7 @@ T3.8 (`src/cascade/training/model.py`):
 What the spec already states:
 - LightGBM rejects monotone constraints on the quantile objective, so the quantile models are
   unconstrained. Predict time enforces `q50 >= 0` and `q90 = max(q50, q90)`, the crossing rate is
-  reported, and the monotonicity check covers `p_del15` only (05 §3, project notes).
+  reported, and the monotonicity check covers `p_del15` only (05 §3).
 - The model bundle holds a classifier, a calibrator and two quantile models (05 §4).
 - The objectives are decoupled: α and β can change without retraining (00 §3).
 

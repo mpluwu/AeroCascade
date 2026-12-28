@@ -25,6 +25,6 @@ What the spec already states:
 - An optional analysis can perturb 5% of tail links at random and report the sensitivity (10 §2,
   item 1).
 - A missing tail number means no chain (04 §5). 88% of cancelled UA rows in 2026-07 have no tail, so
-  cancellation chain breaks rarely fire (project notes "Data: cancelled flights").
+  cancellation chain breaks rarely fire.
 
 The rest: to be filled in when implemented.

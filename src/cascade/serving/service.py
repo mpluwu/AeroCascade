@@ -213,7 +213,7 @@ class CascadeScorer:
         from cascade.common.logs import configure_logging
 
         # In the worker, after BentoML set up its own logging: its loggers then go through the same
-        # JSON handler as ours, with the service name on every line (project conventions conventions).
+        # JSON handler as ours, with the service name on every line.
         configure_logging("bento")
         settings = get_settings()
         self.models = build_model_manager()

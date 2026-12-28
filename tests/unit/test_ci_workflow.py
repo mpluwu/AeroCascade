@@ -129,7 +129,7 @@ def test_ci_uses_the_uv_version_the_images_use() -> None:
 
 
 def test_libgomp_is_installed_before_the_first_check() -> None:
-    # Importing LightGBM on a stock Ubuntu 24.04 fails without it (project notes).
+    # Importing LightGBM on a stock Ubuntu 24.04 fails without it.
     commands = [step.get("run", "") for step in steps()]
     install = next(i for i, command in enumerate(commands) if "libgomp1" in command)
     assert install < commands.index(blocking_make_steps()[0])
