@@ -98,7 +98,10 @@ up-core: .env ## Build and start the core services; exits 0 only when all are he
 
 # Same pattern as up-core: build, then --wait on long-running services only. bento becomes healthy
 # only once it has loaded the champion: the skeleton (`cascade train skeleton`) or a promoted M1.
+# The mounted folders are created first: docker creates a missing one as root, and then neither
+# `cascade feast apply` nor `make stats` can write there.
 up-stream: up-core ## Start core plus bento and the stream workers; exits 0 only when all are healthy
+	@mkdir -p data/feast data/reference data/features/stats
 	$(COMPOSE_STREAM) build $(STREAM_LONG_RUNNING)
 	@$(COMPOSE_STREAM) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(STREAM_LONG_RUNNING) || { \
 		echo "make up-stream: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
@@ -111,7 +114,9 @@ up-observe: up-core ## Start prometheus, grafana (:3001), alertmanager, kafka-ex
 		echo "make up-observe: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; exit 1; }
 
 # Builds the Airflow image (Cascade in /opt/cascade-venv, ADR-008) and waits for the API server.
+# Its tasks write data/ and reports/ as the host user, so both must exist before docker mounts them.
 up-airflow: up-core ## Start Airflow (:8080, admin password in .env) with the Cascade DAGs; exits 0 when healthy
+	@mkdir -p data reports
 	$(COMPOSE_AIRFLOW) build airflow
 	@$(COMPOSE_AIRFLOW) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) airflow || { \
 		echo "make up-airflow: airflow did not become healthy, see: make logs SERVICE=airflow" >&2; exit 1; }
@@ -232,7 +237,7 @@ demo-days: ## Find good demo days (T7.11)
 
 # Every step is safe to repeat: downloads and a registered champion are kept, the rest is rebuilt.
 demo-skeleton: ## One command end to end: data, model, stack, a 6-hour replay at 300x, latency, assets
-	$(MAKE) data-sample events features up-core
+	$(MAKE) data-sample events features up-core feast-apply
 	$(UV_RUN) cascade train skeleton --if-missing
 	$(MAKE) up-stream
 	$(UV_RUN) cascade demo skeleton

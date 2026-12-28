@@ -85,6 +85,7 @@ make data-sample   # BTS + METAR for scope.sample_month: download, reference, no
 make events        # time-ordered event log
 make features      # batch backfill of feature snapshots and airport states (sample month)
 uv run cascade train skeleton   # model v0, registered as cascade-del15@champion (needs make up-core)
+make feast-apply   # airport state for the network map and what-if (needs make up-core)
 make up-stream     # bento, processor, scorer and label sink on top of core
 make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5 minutes
 make replay-stop   # ends the active run with RUN_END(aborted)
