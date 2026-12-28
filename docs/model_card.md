@@ -28,7 +28,7 @@ Decision support for an airline operations control center (OCC): the probability
 
 ## Features
 
-70 point-in-time features (docs/spec/04_feature_engineering.md): calendar, aircraft rotation and delay propagation, METAR weather at origin and destination, airport congestion, and monthly statistics known before each month. Importance (gain and mean |contribution|) is in `eval/importance.csv`.
+70 point-in-time features (docs/spec/04_features_and_labels.md): calendar, aircraft rotation and delay propagation, METAR weather at origin and destination, airport congestion, and monthly statistics known before each month. Importance (gain and mean |contribution|) is in `eval/importance.csv`.
 
 ## Metrics (test split, h=120 min unless stated)
 

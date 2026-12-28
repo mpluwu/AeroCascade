@@ -126,7 +126,7 @@ def card_text(
         "",
         "## Features",
         "",
-        f"{len(FEATURE_NAMES)} point-in-time features (docs/spec/04_feature_engineering.md): "
+        f"{len(FEATURE_NAMES)} point-in-time features (docs/spec/04_features_and_labels.md): "
         "calendar, aircraft rotation and delay propagation, METAR weather at origin and "
         "destination, airport congestion, and monthly statistics known before each month. "
         "Importance (gain and mean |contribution|) is in `eval/importance.csv`.",
