@@ -5,25 +5,27 @@ Reads Postgres (read-only user), Feast online stores and BentoML. Feast is read 
 `/airport_state` (T4.7), so the dashboard image carries no Feast client. Refreshes every
 `dashboard.refresh_seconds` (use the Streamlit auto-rerun mechanism of the installed version,
 e.g. fragments with a run interval). A header shows the active sim run, the sim clock, speed,
-champion/challenger versions and open alerts.
+champion/challenger versions and open alerts (this run's, and service alerts without a run). The
+look is in `src/cascade/dashboard/.streamlit/config.toml`; colours come from the report palette.
 
 | Page | Content | P |
 |---|---|---|
-| Network | Map (pydeck) of airports: size = scheduled departures in the next 2 h, colour = flight category; hub table with weather, `o_overdue_deps_now`, mean departure delay last 60 min | P0 |
-| At-risk flights | Flights departing in the next 4 h ranked by `risk = α·p_del15 + β·min(q90/120, 1)` (α, β from config, adjustable in the sidebar — W2 decoupled objectives). Columns: flight, route, sched dep (local), tail, horizon, `p_del15` bar, q50/q90, risk trend of the last scores, top 3 factors from `/explain`, trigger of the last update. Alert-budget line at `alert_budget_share`. Filters: origin, hub only, minimum probability | P0 |
-| Rotation chain | Select a tail (or click a flight): timeline of the day's legs with scheduled vs actual/projected times, slack per turn, propagated delay estimate, score history per leg. Shows the cascade re-scoring visually | P0 |
-| Model & data health | Latest window metrics (PR-AUC, Brier, ECE, base rate vs mean prediction), drift share, stale-METAR share, alerts; links to Grafana, MLflow, Airflow, Kafka UI | P0 |
+| Network | Map (pydeck) of airports over state borders that ship with the package, so it needs no internet: size = scheduled departures in the next 2 h, colour = flight category; hub table with weather, `o_overdue_deps_now`, mean departure delay last 60 min | P0 |
+| At-risk flights | Flights departing in the next 4 h ranked by `risk = α·p_del15 + β·min(q90/120, 1)` (α, β from config, adjustable in a menu above the table — W2 decoupled objectives). Columns: flight, route, sched dep (local), tail, horizon, `p_del15` bar, q50/q90, risk trend of the last scores, top 3 factors from `/explain`, trigger of the last update. The alert list is the top `alert_budget_share` of the network's departures in the window, with factors; the rest follows in a second table, and a filter never changes which flights are on the list. Filters: origin, hub only, minimum probability | P0 |
+| Rotation chain | Select a tail (or a row of the at-risk table): the chain in one sentence, a timeline of the legs with scheduled vs actual or projected blocks (q50, tail to q90), score history per leg on the same clock, slack per turn and propagated delay estimate. Shows the cascade re-scoring visually | P0 |
+| Model & data health | Latest window metrics (PR-AUC, Brier, ECE, base rate vs mean prediction), drift share, stale-METAR share, alerts; links to Grafana, MLflow, Airflow | P0 |
 | Live | Live hub weather from `cascade_live`, active FAA NAS programs, what-if scoring form (live mode); clear banner: "live weather only, no live flight data" | P1 |
 | What-if (sim) | Same form against the sim airport state at the current sim time | P0 |
 
 UX rules (W12): show uncertainty (q50–q90) next to every probability; explain with plain-language
 factor names (keep a mapping from feature name to label, e.g. `prop_delay_est_min` → "Late inbound
-aircraft (propagated)"); never present a probability as certainty; mark shadow scores as such.
+aircraft (propagated)"), triggers and monitoring numbers; never present a probability as certainty
+(the screen stops at 1% and 99%); mark shadow scores as such.
 
-## 2. Demo-day selection — `scripts/find_demo_days.py`
+## 2. Demo-day selection — `make demo-days`
 Ranks days in the replay window by hub weather impact: IFR/LIFR hours at hubs (METAR) and
 weather-attributed delay minutes (BTS cause columns, analysis-only). Outputs the top 5 days with a
-one-line description each to `reports/assets/demo_days.md`. Summer mornings at SFO (low stratus)
+one-line description each to `reports/assets/demo_days.md`, and every day to `demo_days.csv`. Summer mornings at SFO (low stratus)
 and summer thunderstorms at EWR, ORD, IAH and DEN are the expected candidates.
 
 ## 3. Demo script (≈10 min; adapt to the jury's time slot)

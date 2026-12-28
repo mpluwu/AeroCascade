@@ -326,7 +326,7 @@ dashboard:
   ranking_alpha: 1.0
   ranking_beta: 0.5
   alert_budget_share: 0.10
-  explain_max_rows: 10         # /explain calls per view: the alert-budget rows, at most this many
+  explain_max_rows: 15         # reasons shown per view; one costs about 70 ms with 1,300 trees
   network_window_hours: 2      # map: marker size is scheduled departures in this many sim hours
   processor_url: http://localhost:8001   # health probes from the dashboard's side (containers override)
   scorer_url: http://localhost:8002

@@ -38,12 +38,14 @@ def test_every_query_runs_as_the_read_only_role() -> None:
         counts = queries.health_counts(connection, run, settings.features.metar_max_age_min)
         queries.monitoring_metrics(connection, run)
         queries.latest_drift(connection, run)
-        queries.open_alerts(connection)
+        alerts = queries.open_alerts(connection, run)
     assert set(table.columns) >= {"risk", "features", "feature_schema_version"}
     assert (departures["departures"] > 0).all()
     assert history.empty or (history["snapshot_time"] <= run.sim_now).all()
     assert legs is None or (legs["snapshot_time"].dropna() <= run.sim_now).all()
     assert counts["predictions_last_hour"] >= 0
+    # Only this run's alerts and the service alerts, which belong to no run.
+    assert set(alerts["sim_run_id"].dropna()) <= {run.sim_run_id}
 
 
 @pytest.mark.parametrize(

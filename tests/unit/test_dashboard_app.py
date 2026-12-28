@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
@@ -14,6 +15,7 @@ from cascade.common.config import get_settings
 from cascade.dashboard import views
 from cascade.dashboard.queries import RunView, rank
 from cascade.dashboard.services import Health
+from cascade.monitoring import catalog
 
 NOW = datetime(2026, 7, 20, 15, 12, tzinfo=UTC)
 RUN = RunView(
@@ -125,6 +127,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "readonly": [],
         "explained": [],
         "what_if_requests": [],
+        "metrics": pd.DataFrame(),
+        "drift": None,
+        "alerts": pd.DataFrame(),
         "model_info": {"models": [{"alias": "champion", "version": "4"}]},
         "airport_states": pd.DataFrame(
             {
@@ -196,9 +201,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "label_base_rate": 0.19,
         },
     )
-    monkeypatch.setattr(f"{q}.monitoring_metrics", lambda _c, _run: pd.DataFrame())
-    monkeypatch.setattr(f"{q}.latest_drift", lambda _c, _run: None)
-    monkeypatch.setattr(f"{q}.open_alerts", lambda _c, limit=20: pd.DataFrame())
+    monkeypatch.setattr(f"{q}.monitoring_metrics", lambda _c, _run: state["metrics"])
+    monkeypatch.setattr(f"{q}.latest_drift", lambda _c, _run: state["drift"])
+    monkeypatch.setattr(f"{q}.open_alerts", lambda _c, _run, limit=20: state["alerts"])
     monkeypatch.setattr(views, "Services", lambda _settings: FakeServices(state))
     reference = get_settings().data_path / "reference"
     reference.mkdir(parents=True, exist_ok=True)
@@ -250,8 +255,9 @@ def test_the_header_shows_the_run_its_clock_and_the_served_models(fake: dict[str
     app = page("page_health")
     assert not app.exception
     shown = metrics(app)
-    assert shown["Sim run"] == RUN.sim_run_id
-    assert shown["Sim clock (UTC)"] == "2026-07-20 15:12"
+    assert RUN.sim_run_id in app.caption[0].value
+    assert shown["Sim clock (UTC)"] == "20 Jul 2026, 15:12"
+    assert shown["Replay"] == "running, 300x"
     assert shown["Champion / challenger"] == "v4 / none"
     assert shown["Open alerts"] == "0"
     assert fake["readonly"] and all(fake["readonly"])  # every page only ever reads
@@ -263,10 +269,12 @@ def test_network_draws_the_map_and_the_hub_table(fake: dict[str, Any]) -> None:
     assert app.get("deck_gl_json_chart")
     hubs = app.dataframe[0].value.set_index("Hub")
     assert set(hubs.index) == set(get_settings().scope.hubs)
-    assert hubs.loc["SFO", "Category"] == "LIFR"
-    assert hubs.loc["SFO", "Departures overdue now"] == 6.0
-    assert hubs.loc["ORD", "Category"] == "VFR"
-    assert hubs.loc["DEN", "Category"] == "no report"
+    assert hubs.loc["SFO", "Weather"] == "LIFR"
+    assert hubs.loc["SFO", "Overdue to leave now"] == 6.0
+    assert hubs.loc["SFO", "Ceiling (ft)"] == "300"
+    assert hubs.loc["ORD", "Weather"] == "VFR"
+    assert hubs.loc["ORD", "Ceiling (ft)"] == "none"  # the features' cap: no low cloud
+    assert hubs.loc["DEN", "Weather"] == "no report"
 
 
 def test_network_without_airport_state_says_so(fake: dict[str, Any]) -> None:
@@ -276,27 +284,70 @@ def test_network_without_airport_state_says_so(fake: dict[str, Any]) -> None:
     assert "Airport state unavailable" in app.warning[0].value
 
 
-def test_at_risk_ranks_explains_and_trends(fake: dict[str, Any]) -> None:
+def test_at_risk_splits_at_the_alert_budget_and_explains_the_alerts(fake: dict[str, Any]) -> None:
     app = page("page_at_risk")
     assert not app.exception
-    shown = app.dataframe[0].value
-    assert list(shown["flight"]) == ["UA 611", "UA 1"]
-    assert list(shown["delay_range"]) == ["40-90 min", "1-20 min"]
-    assert shown["in_budget"].tolist() == [True, False]
-    assert shown["factors"].iloc[0] == "↑ Late inbound aircraft (propagated); ↓ Origin visibility"
-    assert shown["factors"].iloc[1] == ""  # outside the alert budget: not explained
-    assert list(shown["trend"].iloc[0]) == [0.3, 0.8]
-    assert shown["sched_dep"].iloc[0] == "13:00 EDT"  # Tampa local
+    alerts, rest = app.dataframe[0].value, app.dataframe[1].value
+    assert list(alerts["flight"]) == ["UA 611"]  # 10% of two flights, never fewer than one
+    assert list(rest["flight"]) == ["UA 1"]
+    assert list(alerts["delay_range"]) == ["40-90 min"]
+    assert list(alerts["probability"]) == [90.0]
+    assert alerts["factors"].iloc[0] == "↑ Late inbound aircraft (propagated); ↓ Origin visibility"
+    assert "factors" not in rest  # below the alert line: not explained
+    assert list(alerts["trend"].iloc[0]) == [30.0, 80.0]
+    assert alerts["sched_dep"].iloc[0] == "13:00 EDT"  # Tampa local
+    assert list(alerts["why_now"]) == ["inbound left the gate"]
+    assert list(rest["why_now"]) == ["120 min before departure"]
     assert fake["explained"] == ["2026-07-20_UA_611_TPA_SFO_0642"]
 
 
 def test_at_risk_hub_and_probability_filters(fake: dict[str, Any]) -> None:
     app = page("page_at_risk")
+    assert app.markdown[0].value.startswith("**On the alert list: 1** (the network's 1 highest")
     app.checkbox[0].check().run()
-    assert list(app.dataframe[0].value["flight"]) == ["UA 1"]
+    assert [list(table.value["flight"]) for table in app.dataframe] == [["UA 1"]]
+    # A filter never promotes a flight: UA 1 is below the line of the whole network.
+    assert app.markdown[0].value.startswith("**On the alert list: 0** (the network's 1 highest")
+    assert app.markdown[1].value == "**Below the alert line: 1**"
     app.checkbox[0].uncheck().run()
-    app.slider[2].set_value(0.5).run()
-    assert list(app.dataframe[0].value["flight"]) == ["UA 611"]
+    app.slider[2].set_value(50).run()
+    assert [list(table.value["flight"]) for table in app.dataframe] == [["UA 611"]]
+    app.checkbox[0].check().run()
+    assert not app.dataframe
+    assert "No departure matches" in app.info[0].value
+
+
+def test_only_the_first_alerts_are_explained_and_the_page_says_so(
+    fake: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = get_settings()
+    tight = settings.dashboard.model_copy(update={"alert_budget_share": 1.0, "explain_max_rows": 1})
+    changed = settings.model_copy(update={"dashboard": tight})
+    monkeypatch.setattr(views, "get_settings", lambda: changed)
+    app = page("page_at_risk")
+    assert not app.exception
+    [alerts] = app.dataframe
+    assert [bool(text) for text in alerts.value["factors"]] == [True, False]
+    assert len(fake["explained"]) == 1
+    assert app.markdown[0].value.endswith("Reasons are shown for the first 1.")
+
+
+def test_picking_a_row_keeps_the_aircraft_when_the_ranking_moves(
+    fake: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    picked = SimpleNamespace(selection=SimpleNamespace(rows=[1]))
+    state = {"t": picked, "t_shown": [("N1", "UA 611 TPA → SFO"), ("N2", "UA 1 SFO → ORD")]}
+    monkeypatch.setattr(st, "session_state", state)
+    views._remember("t")
+    assert state["at_risk_choice"] == ("N2", "UA 1 SFO → ORD")
+    assert state["rotation_tail"] == "N2"  # what the rotation page opens on
+    state["t_shown"] = [("N1", "UA 611 TPA → SFO"), (None, "UA 7 SFO → SEA")]
+    views._remember("t")
+    assert state["at_risk_choice"] is None  # no tail, no rotation to open
+    assert state["rotation_tail"] == "N2"
+    state["t"] = SimpleNamespace(selection=SimpleNamespace(rows=[]))
+    views._remember("t")
+    assert state["at_risk_choice"] is None
 
 
 def test_no_run_yet_says_how_to_start_one(fake: dict[str, Any]) -> None:
@@ -314,21 +365,89 @@ def test_rotation_shows_actual_projected_slack_and_rescoring(fake: dict[str, Any
     assert app.get("plotly_chart")
     rows = app.dataframe[0].value
     assert list(rows["State"]) == ["out +40 min", "projected (q50)"]
+    assert list(rows["P(delay ≥ 15 min)"]) == ["", "80%"]
+    assert list(rows["Last scored"]) == ["", "inbound left the gate"]
+    assert app.markdown[0].value == (
+        "UA 10 left DEN 40 min late. Delay projected for the next legs: "
+        "UA 11 25 to 70 min (80% risk of 15+)."
+    )
     assert rows["Propagated delay est (min)"].iloc[1] == 35.0
     assert rows["Turn slack (min)"].iloc[1] == 5.0
     assert rows["Sched dep"].iloc[0] == "07:00 MDT"
+
+
+def monitoring(**values: float) -> pd.DataFrame:
+    """One latest window per metric, the way ``queries.monitoring_metrics`` returns them."""
+    by_model = set(catalog.PERFORMANCE_METRICS)
+    return pd.DataFrame(
+        [
+            {
+                "window_start": NOW - timedelta(days=1),
+                "window_end": NOW,
+                "metric": name,
+                "slice": views.TIME_SLICE if name in by_model else catalog.SLICE_ALL,
+                "model_version": "4" if name in by_model else None,
+                "model_alias": "champion" if name in by_model else None,
+                "value": value,
+            }
+            for name, value in values.items()
+        ]
+    )
 
 
 def test_health_shows_services_counts_and_what_is_not_there_yet(fake: dict[str, Any]) -> None:
     app = page("page_health")
     assert not app.exception
     shown = metrics(app)
-    assert shown["bento"] == "✅ healthy"
-    assert shown["scorer"] == "❌ not answering"
-    assert shown["Stale METAR share"] == "3.1%"
+    badges = " ".join(item.value for item in app.markdown)
+    assert "Scoring service (BentoML): running" in badges
+    assert "Scorer: not answering" in badges
+    assert shown["Scores on stale weather"] == "3.1%"
     assert shown["Champion scores"] == "812"
-    assert "monitor service" in app.info[0].value
-    assert {button.label for button in app.get("link_button")} >= {"Grafana", "Mlflow"}
+    assert "No daily window yet" in app.info[0].value
+    assert "No window yet" in app.info[1].value
+    assert {button.label for button in app.get("link_button")} >= {"Open Grafana", "Open MLflow"}
+
+
+def test_health_reads_the_champions_window_against_what_was_expected(fake: dict[str, Any]) -> None:
+    fake["metrics"] = monitoring(
+        pr_auc=0.733, pr_auc_expected=0.774, brier=0.104, base_rate=0.31, dlq_count=2,
+        n_predictions=1041, stale_metar_share=0.21,
+    )  # fmt: skip
+    fake["drift"] = {"share_drifted": 0.33}
+    app = page("page_health")
+    assert not app.exception
+    tiles = {metric.label: (metric.value, metric.delta) for metric in app.metric}
+    assert tiles["PR-AUC"] == ("0.733", "-0.041 vs expected")
+    assert tiles["Brier score"] == ("0.104", "")
+    assert tiles["Share delayed 15+ min"] == ("31.0%", "")
+    assert tiles["Calibration error (ECE)"] == ("n/a", "")  # not in this window
+    assert tiles["Dead letters"] == ("2", "")
+    assert tiles["Features drifted"] == ("33%", "")
+    assert not app.info
+    [numbers] = app.dataframe
+    assert "PR-AUC expected at this base rate" in list(numbers.value["Number"])
+
+
+def test_health_says_what_an_alert_means_and_what_was_done(fake: dict[str, Any]) -> None:
+    fake["alerts"] = pd.DataFrame(
+        {
+            "created_at": [NOW, NOW],
+            "severity": ["crit", "warn"],
+            "rule": ["PerformanceDrop", "StaleWeather"],
+            "sim_run_id": [RUN.sim_run_id] * 2,
+            "message": ["champion v7: PR-AUC 0.761", "stale METAR on 21%"],
+            "action": ["airflow:cascade_retrain_on_alert:manual__1", "check_data_pipeline"],
+        }
+    )
+    app = page("page_health")
+    assert metrics(app)["Open alerts"] == "2"
+    shown = app.dataframe[0].value
+    assert list(shown["Severity"]) == ["🛑 critical", "⚠️ warning"]
+    assert list(shown["What the system did"]) == [
+        "retraining started in Airflow",
+        "asks to check the data pipeline",
+    ]
 
 
 def test_what_if_scores_the_form_and_shows_factors(fake: dict[str, Any]) -> None:
@@ -340,7 +459,7 @@ def test_what_if_scores_the_form_and_shows_factors(fake: dict[str, Any]) -> None
     app.button[0].click().run()
     assert not app.exception
     shown = metrics(app)
-    assert shown["P(delay ≥ 15)"] == "0.72"
+    assert shown["P(delay ≥ 15 min)"] == "72%"
     assert shown["Delay q50-q90"] == "22-61 min"
     [request] = fake["what_if_requests"]
     assert request["origin"] == "SFO" and request["dest"] == "ORD"
@@ -402,3 +521,18 @@ def test_a_leg_past_its_departure_without_a_gate_out_is_overdue() -> None:
     later = pd.Timestamp("2026-07-20 17:30", tz="UTC").to_pydatetime()
     [state] = views.rotation_table(frame, later)["State"]
     assert state == "not out, 30 min overdue"
+
+
+def test_the_story_of_a_leg_still_at_the_gate_ignores_its_old_score() -> None:
+    chain = legs().assign(act_out_utc=None, dep_delay_minutes=None, p_del15=[0.1, 0.8])
+    chain["delay_q50_min"], chain["delay_q90_min"] = [0.0, 25.0], [35.0, 70.0]
+    now = pd.Timestamp("2026-07-20 14:53", tz="UTC").to_pydatetime()
+    story = views.rotation_story(chain, now)
+    assert story.startswith("UA 10 has not left DEN, 113 min after schedule.")
+    assert "10%" not in story  # scored before it was known to be stuck
+    assert "UA 11 25 to 70 min (80% risk of 15+)" in story
+
+
+def test_the_story_of_a_quiet_or_cancelled_day() -> None:
+    chain = legs().assign(dep_delay_minutes=[3.0, None], cancelled=[False, True])
+    assert views.rotation_story(chain, NOW) == "No leg has left 15 min or more late."

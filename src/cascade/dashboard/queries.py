@@ -295,13 +295,18 @@ def latest_drift(connection: Any, run: RunView) -> dict[str, Any] | None:
     }
 
 
-def open_alerts(connection: Any, limit: int = 20) -> pd.DataFrame:
-    """Alerts nobody has acknowledged, newest first."""
+def open_alerts(connection: Any, run: RunView, limit: int = 20) -> pd.DataFrame:
+    """Alerts nobody has acknowledged, newest first: this run's, and service alerts without a run.
+
+    Alerts of earlier runs are left out, because a drill from last week says nothing about what
+    the controller is looking at; the Grafana board lists the newest of every run.
+    """
     rows = connection.execute(
         """SELECT created_at, severity, rule, sim_run_id, message, action
-             FROM cascade.alerts WHERE NOT acknowledged
+             FROM cascade.alerts
+            WHERE NOT acknowledged AND (sim_run_id = %(run)s OR sim_run_id IS NULL)
             ORDER BY created_at DESC LIMIT %(limit)s""",
-        {"limit": limit},
+        {"run": run.sim_run_id, "limit": limit},
     ).fetchall()
     return pd.DataFrame(
         rows, columns=["created_at", "severity", "rule", "sim_run_id", "message", "action"]

@@ -43,6 +43,7 @@ ACTION_REVIEW = "human_review"
 ACTION_PIPELINE = "check_data_pipeline"
 ACTION_ANNOTATE = "annotate"
 ACTION_RECORD = "recorded"
+TRIGGER_FAILED = "trigger_failed"  # replaces a retrain action that Airflow did not accept
 
 TIME_SLICE = catalog.slice_name("trigger", "time")
 

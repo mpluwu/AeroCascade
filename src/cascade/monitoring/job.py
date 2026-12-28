@@ -39,7 +39,13 @@ from cascade.common.logs import get_logger
 from cascade.common.timeutils import to_iso_utc, utc_now
 from cascade.features.schema import FEATURE_NAMES
 from cascade.monitoring import catalog
-from cascade.monitoring.alerts import ACTION_RETRAIN, PERFORMANCE_DROP, Alert, evaluate_rules
+from cascade.monitoring.alerts import (
+    ACTION_RETRAIN,
+    PERFORMANCE_DROP,
+    TRIGGER_FAILED,
+    Alert,
+    evaluate_rules,
+)
 from cascade.monitoring.drift import DriftResult, feature_drift, psi
 from cascade.monitoring.performance import MetricValue, label_counts, window_performance
 from cascade.monitoring.quality import METAR_AGE_FEATURE, LetterInfo, dead_letter_values
@@ -52,7 +58,6 @@ from cascade.stream.sim_runs import ABORTED, FINISHED, SimRun, run_clock
 log = get_logger(__name__)
 
 ENDED_STATUSES = (FINISHED, ABORTED)
-TRIGGER_FAILED = "trigger_failed"
 TIME_SLICE = catalog.slice_name("trigger", "time")
 
 
