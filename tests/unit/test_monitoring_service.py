@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -90,4 +91,6 @@ def test_the_app_serves_health_metrics_and_status() -> None:
 def test_monitor_run_needs_exactly_one_selector(args: list[str]) -> None:
     result = CliRunner().invoke(cli, ["monitor", "run", *args])
     assert result.exit_code != 0
-    assert "--sim-run-id or --all-active" in result.output
+    # On GitHub Actions the CLI prints in color, and the codes split the option names.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "--sim-run-id or --all-active" in output
