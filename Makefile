@@ -27,17 +27,15 @@ START ?=
 END ?=
 SPEED ?= 300
 AS_OF ?=
+DAY ?=
 SIM_RUN_ID ?=
 
-# A stub prints the task that delivers it and fails, so no script can mistake it for finished work.
-not_implemented = @echo "make $@: not implemented yet (planned as $(1))" >&2; exit 1
-
 .PHONY: help setup env lint fmt typecheck test ci test-integration smoke \
-	up-core up-stream up-observe up-airflow up-tools up-all down ps logs check-core kafka-topics \
+	up-core up-stream up-observe up-airflow up-all down ps logs check-core kafka-topics \
 	data-sample data-full data-report events features features-full dataset stats feast-apply feast-materialize \
 	train tune evaluate ablations \
 	initial-gate model-card promote rollback replay replay-stop parity restart-test monitor load-test demo-days demo-skeleton demo \
-	report-assets dvc-repro dvc-push clean-reports
+	report-assets dvc-repro dvc-push
 
 help: ## List the targets
 	@grep -hE '^[a-z][a-z-]*:.*## ' $(MAKEFILE_LIST) | \
@@ -120,9 +118,6 @@ up-airflow: up-core ## Start Airflow (:8080, admin password in .env) with the Ca
 	$(COMPOSE_AIRFLOW) build airflow
 	@$(COMPOSE_AIRFLOW) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) airflow || { \
 		echo "make up-airflow: airflow did not become healthy, see: make logs SERVICE=airflow" >&2; exit 1; }
-
-up-tools: ## Start kafka-ui (T7.11)
-	$(call not_implemented,T7.11)
 
 up-all: up-stream up-observe up-airflow ## Start core, stream, observe and airflow (6 GB at rest, about 13 GB in a retrain)
 
@@ -234,8 +229,8 @@ restart-test: ## Kill processor and scorer mid-run; check nothing lost or duplic
 load-test: ## Load-test BentoML /score (needs make up-stream) -> reports/assets/latency.{json,png,csv}
 	$(UV_RUN) python scripts/load_test.py
 
-demo-days: ## Find good demo days (T7.11)
-	$(call not_implemented,T7.11)
+demo-days: ## Rank the replay days by hub weather and its delays -> reports/assets/demo_days.{md,csv}
+	$(UV_RUN) cascade demo days
 
 # Every step is safe to repeat: downloads and a registered champion are kept, the rest is rebuilt.
 demo-skeleton: ## One command end to end: data, model, stack, a 6-hour replay at 300x, latency, assets
@@ -245,10 +240,11 @@ demo-skeleton: ## One command end to end: data, model, stack, a 6-hour replay at
 	$(UV_RUN) cascade demo skeleton
 	$(MAKE) report-assets
 
-demo: ## Run the scripted full demo (T7.11)
-	$(call not_implemented,T7.11)
+# Starts nothing itself: it stops at the first look if a service, the events or the ranking is missing.
+demo: ## Check the stack, then replay the demo day: make demo [DAY=2026-07-22] [SPEED=300] (needs up-stream, demo-days)
+	$(UV_RUN) cascade demo run $(if $(DAY),--day "$(DAY)",) --speed $(SPEED)
 
-report-assets: ## Export the figures, tables and metrics that exist so far (completed by T6.1)
+report-assets: ## Collect every figure, table and metric for the paper, listed in reports/assets/MANIFEST.md
 	$(UV_RUN) cascade report assets
 
 dvc-repro: ## Rebuild the data pipeline (dvc.yaml) where its inputs changed
@@ -258,6 +254,3 @@ dvc-repro: ## Rebuild the data pipeline (dvc.yaml) where its inputs changed
 # silent so no value is echoed, and nothing is written to .dvc/config.
 dvc-push: .env ## Push DVC-tracked data to MinIO (s3://dvc); needs make up-core
 	@set -a && . ./.env && set +a && $(UV_RUN) dvc push
-
-clean-reports: ## Remove generated reports (T6.1)
-	$(call not_implemented,T6.1)

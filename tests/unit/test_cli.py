@@ -22,7 +22,6 @@ GROUPS = (
     "feast",
     "replay",
     "stream",
-    "live",
     "monitor",
     "report",
     "demo",

@@ -5,8 +5,6 @@ way to run wherever it runs. That means this module is imported by every image, 
 with only the base dependencies. Heavy libraries (pandas, LightGBM, MLflow, ...) must therefore
 never be imported at module level here. A command imports what it needs inside its own function,
 which keeps ``cascade --help`` working everywhere and fast.
-
-A group with no commands yet prints its help.
 """
 
 from __future__ import annotations
@@ -79,9 +77,6 @@ replay_app = _group(
 stream_app = _group(
     "stream",
     "Run the processor, scorer and label sink workers. Delivered by T1.8; hardened by T4.1, T4.3.",
-)
-live_app = _group(
-    "live", "Poll current METAR and FAA NAS status; no live flight data. Delivered by T7.2."
 )
 monitor_app = _group(
     "monitor", "Run a pass of performance, drift and data-quality checks. Delivered by T5.2."
@@ -965,17 +960,71 @@ def demo_skeleton(
         raise typer.Exit(code=1)
 
 
-@report_app.command("assets")
-def report_assets() -> None:
-    """Write the report assets available so far and their MANIFEST.md."""
+@demo_app.command("days")
+def demo_days() -> None:
+    """Rank the replay days by hub weather and the delay it caused (09 section 2)."""
     from cascade.common.config import get_settings
     from cascade.common.logs import configure_logging
-    from cascade.reporting.assets import build_assets
+    from cascade.reporting.demo_days import find_demo_days
+
+    configure_logging("demo-days", level="WARNING")
+    ranked, path = find_demo_days(get_settings())
+    typer.echo(path.read_text(encoding="utf-8"))
+    typer.echo(f"all {len(ranked)} days -> {path.with_suffix('.csv')}")
+
+
+@demo_app.command("run")
+def demo_run(
+    day: str | None = typer.Option(None, "--day", help="YYYY-MM-DD. Default: the best demo day."),
+    hours: float = typer.Option(18.0, "--hours", help="Simulated hours, from 05:00 at the hub."),
+    speed: float = typer.Option(300.0, "--speed", help="Simulated seconds per wall second."),
+    check_only: bool = typer.Option(False, "--check-only", help="Stop after the checks."),
+) -> None:
+    """Check everything the demo shows, then replay the demo day; exit 1 if a check fails."""
+    from datetime import timedelta
+
+    from cascade.common.config import get_settings
+    from cascade.common.health import format_results, run_checks
+    from cascade.common.logs import configure_logging
+    from cascade.stream.demo import DemoDayError, choose_day, demo_checks, script_lines
+    from cascade.stream.latency import wait_until_drained
+    from cascade.stream.replay_runner import run_replay
+
+    configure_logging("demo", level="WARNING")
+    settings = get_settings()
+    try:
+        chosen = choose_day(settings, day)
+    except DemoDayError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    end = chosen.start + timedelta(hours=hours)
+    results = run_checks(demo_checks(settings, chosen.start, end), settings)
+    typer.echo(format_results(results))
+    if not all(result.ok for result in results):
+        typer.echo("fix the failed checks first (make up-stream starts the stack)", err=True)
+        raise typer.Exit(code=1)
+    typer.echo("\n".join(script_lines(settings, chosen, end, speed)))
+    if check_only:
+        return
+    sim_run_id = run_replay(settings, chosen.start, end, speed)
+    count = wait_until_drained(settings, sim_run_id, quiet_s=5.0, timeout_s=120.0)
+    typer.echo(f"{sim_run_id}: {count} predictions stored")
+
+
+@report_app.command("assets")
+def report_assets() -> None:
+    """Write the report assets and their MANIFEST.md; name the measured ones still missing."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.reporting.assets import MEASURED, build_assets, missing_assets
 
     configure_logging("report-assets", level="WARNING")
     settings = get_settings()
     entries = build_assets(settings)
-    typer.echo(f"{len(entries)} assets in {settings.reports_path / 'assets'}")
+    assets = settings.reports_path / "assets"
+    typer.echo(f"{len(entries)} assets in {assets}")
+    for name in missing_assets(assets):
+        typer.echo(f"not written yet: {name}, {MEASURED[name]}")
 
 
 def _report_verdicts(results: list, failed: list[str]) -> None:  # type: ignore[type-arg]

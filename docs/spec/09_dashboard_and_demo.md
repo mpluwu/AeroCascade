@@ -30,8 +30,8 @@ and summer thunderstorms at EWR, ORD, IAH and DEN are the expected candidates.
 
 ## 3. Demo script (≈10 min; adapt to the jury's time slot)
 1. **Problem and architecture (1 min):** the question from chapter 00, the component diagram.
-2. **Start a replay (1 min):** `make replay START=<demo day 05:00 local> SPEED=300`; show Kafka UI
-   with events flowing and the sim clock in the dashboard header.
+2. **Start a replay (1 min):** `make demo` (05:00 local at the day's worst hub, 300x); show the
+   sim clock in the dashboard header and events flowing on Grafana's stream board.
 3. **Network and at-risk list (2 min):** fog builds at SFO; SFO departures climb the ranking; open
    the factors of the top flight.
 4. **Propagation (2 min):** open the aircraft's rotation chain; an inbound gate-out arrives late
@@ -44,11 +44,12 @@ and summer thunderstorms at EWR, ORD, IAH and DEN are the expected candidates.
    does not trigger retraining, limitations.
 
 ## 4. Backup plan
-- `make demo` runs the whole sequence with fixed parameters; rehearse it twice.
+- `make demo` checks every service, the event log and the loaded champion, prints what to show in
+  which order, then replays the demo day; it starts nothing if a check fails. Rehearse it twice.
 - Record a 4–5 minute screen video of the full demo and keep screenshots of every step in
   `reports/assets/demo_backup/`.
-- Keep a pre-built database snapshot of a completed sim run (`pg_dump`) so the dashboard works
-  even if streaming fails on the day.
+- A finished run stays in the Postgres volume, so the dashboard shows the last rehearsal even if
+  nothing streams on the day. Take a `pg_dump` only to move that run to another machine.
 - Pre-demo checklist: Docker Desktop memory, `make check-core`, champion loaded
   (`/model_info`), replay day selected, Grafana logged in, browser tabs open, network not required
   except for the live panel.

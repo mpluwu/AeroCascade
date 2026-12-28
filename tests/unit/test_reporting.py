@@ -122,3 +122,28 @@ def test_evaluation_assets_come_from_the_latest_model_that_passed_the_initial_ga
         )
         == []
     )
+
+
+def test_the_manifest_lists_what_was_measured_and_names_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cascade.common.config import load_settings
+    from cascade.reporting import assets as module
+
+    settings = load_settings()
+    monkeypatch.setattr(module, "data_overview", lambda *_: [])
+    monkeypatch.setattr("cascade.reporting.data_report.build_data_report", lambda _settings: [])
+    out = settings.reports_path / "assets"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "latency.json").write_text("{}", encoding="utf-8")
+    module.build_assets(settings)
+    listed, missing = (out / "MANIFEST.md").read_text("utf-8").split("Not written yet:")
+    assert "`latency.json`" in listed and "`latency.json`" not in missing
+    assert "`eval/ablations.csv`" in missing and "(make ablations)" in missing
+    for name in module.MEASURED:
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / name).touch()
+    module.build_assets(settings)
+    complete = (out / "MANIFEST.md").read_text("utf-8")
+    assert "Not written yet" not in complete
+    assert all(f"`{name}`" in complete for name in module.MEASURED)

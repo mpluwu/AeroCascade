@@ -1,7 +1,7 @@
 # 08 — Infrastructure, CI and testing
 
 ## 1. Docker Compose
-One `docker-compose.yml` with profiles `core, stream, observe, airflow, tools, live`. Every
+One `docker-compose.yml` with profiles `core, stream, observe, airflow` (P1: `live`). Every
 service has a healthcheck, a pinned image tag, `restart: unless-stopped` (except one-shot init
 jobs), named volumes, and ports published on `127.0.0.1` only. One network `cascade`.
 
@@ -117,14 +117,15 @@ the project root, the parent of `configs/`). Unit tests set `CASCADE_ENV_FILE` t
 never read a developer's `.env`.
 
 ## 4. Makefile targets (wrap `cascade` CLI and compose)
-`setup, env, lint, fmt, typecheck, test, ci, test-integration, smoke, up-core, up-stream, up-observe,
-up-airflow, up-tools, up-all, down, ps, logs SERVICE=, check-core, kafka-topics, data-sample,
-data-full, data-report, events, features, stats, train, tune, evaluate, ablations, promote
-VERSION=, rollback, replay START= END= SPEED=, replay-stop, monitor, load-test, demo-days,
-demo-skeleton, demo, report-assets, dvc-repro, dvc-push, clean-reports`.
+`help, setup, env, lint, fmt, typecheck, test, ci, test-integration, smoke, up-core, up-stream,
+up-observe, up-airflow, up-all, down, ps, logs SERVICE=, check-core, kafka-topics, data-sample,
+data-full, data-report, events, features, features-full, dataset, stats, feast-apply,
+feast-materialize AS_OF=, train, tune, evaluate, ablations, initial-gate, model-card, promote
+VERSION=, rollback, replay START= END= SPEED=, replay-stop, parity SIM_RUN_ID=, restart-test,
+monitor, load-test, demo-days, demo-skeleton, demo DAY= SPEED=, report-assets, dvc-repro, dvc-push`.
 
 CLI groups behind them (Typer): `cascade ref | ingest | normalize | validate | kafka | events |
-features | train | evaluate | registry | replay | stream | live | monitor | report | demo | check`
+features | train | evaluate | registry | feast | replay | stream | monitor | report | demo | check`
 (e.g. `cascade train retrain --cutoff ...`, `cascade registry gate --challenger 7`,
 `cascade check core [--no-docker]`).
 

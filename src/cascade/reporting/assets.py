@@ -1,12 +1,13 @@
-"""``make report-assets``: write the report assets that exist so far (chapter 05 section 9).
+"""``make report-assets``: every figure, table and metric for the paper (chapter 05 section 9).
 
-Phase 1 (T1.10) contributes three things:
+Built here: ``architecture.mmd`` (the component diagram, copied from chapter 01 section 1 so the
+paper and the spec cannot drift apart) and ``data/`` (the sample month and the whole window, as CSV
+tables, PNG figures and one JSON). Copied: the champion's evaluation, into ``eval/``.
 
-* ``architecture.mmd``: the component diagram, copied from chapter 01 section 1 so the reports and
-  the spec cannot drift apart;
-* ``data/``: an overview of the sample month (flights per day, base rate per day and per hub,
-  flight categories at the hubs, data quality numbers), as CSV tables, PNG figures and one JSON;
-* ``skeleton_latency.json``, when ``make demo-skeleton`` has measured it.
+Everything else needs a running stack or a long fit, so its own command writes it once and this
+one only lists it: the ablation study (``make ablations``), the demo-day ranking (``make
+demo-days``), latency, restart and parity runs, and the drill logs. The manifest also names those
+not written yet, so an incomplete set cannot pass for a finished one.
 
 Figures follow one visual system: a single blue for single-series charts, an ordinal blue ramp for
 the ordered flight categories, recessive axes and text in text colours. They are static PNGs, so
@@ -347,8 +348,35 @@ def drill_assets(assets: Path) -> list[Asset]:
     ]
 
 
+# Written once by the command in brackets, then only listed here.
+MEASURED = {
+    "eval/ablations.csv": "test PR-AUC of M1 without each feature group, with 95% intervals "
+    "(make ablations)",
+    "eval/ablations.png": "figure of ablations.csv: what M1 loses without each group "
+    "(make ablations)",
+    "eval/ablations.json": "the study's parameters and the champion it reproduces (make ablations)",
+    "skeleton_latency.json": "seconds from a trigger to its stored prediction (make demo-skeleton)",
+    "latency.json": "BentoML /score latency and throughput, open-loop scenarios of 06 §5 "
+    "(make load-test)",
+    "latency.png": "p50, p90 and p99 latency per load scenario against the 150 ms target "
+    "(make load-test)",
+    "latency.csv": "the numbers of latency.png (make load-test)",
+    "restart_test.json": "processor and scorer killed mid-run: stored predictions vs batch, "
+    "duplicates and dead letters (make restart-test)",
+    "parity_kafka.json": "batch/stream parity of one sim run through Kafka and Postgres, every "
+    "feature compared (make parity)",
+    "demo_days.md": "the five best demo days and why (make demo-days)",
+    "demo_days.csv": "every replay day ranked by hub weather and weather delay (make demo-days)",
+}
+
+
+def missing_assets(assets: Path) -> list[str]:
+    """The measured files that no command has written yet."""
+    return [name for name in MEASURED if not (assets / name).is_file()]
+
+
 def build_assets(settings: Settings) -> list[Asset]:
-    """Write every asset available so far and the manifest that lists them."""
+    """Write what is built here and the manifest of everything; see the module docstring."""
     assets = settings.reports_path / "assets"
     assets.mkdir(parents=True, exist_ok=True)
     diagram = assets / "architecture.mmd"
@@ -372,39 +400,7 @@ def build_assets(settings: Settings) -> list[Asset]:
             Asset(path, "every validation rule per partition: level, verdict, unexpected rows")
         )
     entries += evaluation_assets(settings, assets)
-    latency = assets / "skeleton_latency.json"
-    if latency.is_file():
-        entries.append(
-            Asset(
-                latency,
-                "seconds from a trigger to its stored prediction, measured by make demo-skeleton",
-            )
-        )
-    for name, shows in (
-        ("latency.json", "BentoML /score latency and throughput, open-loop scenarios of 06 §5"),
-        ("latency.png", "p50, p90 and p99 latency per load scenario against the 150 ms target"),
-        ("latency.csv", "the numbers of latency.png"),
-    ):
-        if (assets / name).is_file():
-            entries.append(Asset(assets / name, f"{shows} (make load-test)"))
-    restart = assets / "restart_test.json"
-    if restart.is_file():
-        entries.append(
-            Asset(
-                restart,
-                "processor and scorer killed mid-run: stored predictions vs batch, duplicates and "
-                "dead letters (make restart-test)",
-            )
-        )
-    parity = assets / "parity_kafka.json"
-    if parity.is_file():
-        entries.append(
-            Asset(
-                parity,
-                "batch/stream parity of one sim run through Kafka and Postgres, every feature "
-                "compared (make parity)",
-            )
-        )
+    entries += [Asset(assets / n, text) for n, text in MEASURED.items() if (assets / n).is_file()]
     entries += drill_assets(assets)
     lines = [
         "# Report assets",
@@ -415,6 +411,10 @@ def build_assets(settings: Settings) -> list[Asset]:
         "|---|---|",
     ]
     lines += [f"| `{entry.path.relative_to(assets)}` | {entry.shows} |" for entry in entries]
+    missing = missing_assets(assets)
+    if missing:
+        lines += ["", "Not written yet:", ""]
+        lines += [f"- `{name}`: {MEASURED[name]}" for name in missing]
     with atomic_write(assets / "MANIFEST.md") as temp:
         temp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return entries

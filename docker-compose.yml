@@ -1,4 +1,4 @@
-# Local Cascade platform: core, stream, observe and airflow profiles. Later tasks add tools and live.
+# Local Cascade platform: core, stream, observe and airflow profiles.
 # Run it through make (up-core, down, ps, logs, check-core); `make env` creates the .env it reads.
 #
 # Rules kept here and enforced by tests/unit/test_compose_policy.py: pinned images, named volumes, a

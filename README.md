@@ -19,7 +19,7 @@ make lint    # ruff check and ruff format --check
 make test    # unit tests with coverage; never needs docker
 make ci      # lint, typecheck, test and smoke: exactly the blocking steps of the CI workflow
 make smoke   # the whole pipeline on synthetic fixtures in a temporary directory, about 5 s
-make         # lists every target and which task delivers the ones that are still stubs
+make         # lists every target
 ```
 
 `make ci` works in a fresh clone with no `.env`, no data and no docker. The workflow is in
@@ -91,7 +91,10 @@ make replay START=2026-07-15T00:00Z SPEED=600   # one simulated day in about 2.5
 make replay-stop   # ends the active run with RUN_END(aborted)
 make load-test     # BentoML /score under load, about 3.5 minutes -> reports/assets/latency.*
 make restart-test  # kill processor and scorer mid-run; nothing lost or doubled -> reports/assets/restart_test.json
-make report-assets # figures, tables and metrics so far, listed in reports/assets/MANIFEST.md
+make ablations     # M1 without each feature group -> reports/assets/eval/ablations.* (needs a champion from make train)
+make demo-days     # replay days ranked by hub weather and its delays -> reports/assets/demo_days.md
+make demo          # checks the stack, then replays the best demo day; make demo DAY=2026-07-22 picks another
+make report-assets # every figure, table and metric for the paper, listed in reports/assets/MANIFEST.md
 ```
 
 The replay producer runs on the host and reads `data/events/`. Predictions land in

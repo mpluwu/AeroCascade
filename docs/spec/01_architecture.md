@@ -110,7 +110,6 @@ flowchart LR
 | Data versioning | DVC with S3 remote (MinIO) | |
 | UI | Streamlit + plotly + pydeck | |
 | Quality | ruff, mypy, pytest, hypothesis, pre-commit | |
-| Optional | `kafbat/kafka-ui` (tools profile) | topic browser for the demo |
 
 ## 5. Storage layout
 ```
@@ -418,7 +417,6 @@ health:
 | alertmanager | observe | prom/alertmanager:v0.34.2 | 9094 (9093 inside) | monitor (webhook; no start order) |
 | kafka-exporter | observe | danielqsj/kafka-exporter:v1.11.0 | 9308 | kafka |
 | airflow | airflow | `infra/docker/airflow.Dockerfile` | 8080 | postgres |
-| kafka-ui | tools | kafbat/kafka-ui | 8085 | kafka |
 | live-metar, live-nas | live (P1) | app image `[ingest,stream]` | — | kafka, redis, postgres |
 
 ## 8. Life of one prediction (simulation)
