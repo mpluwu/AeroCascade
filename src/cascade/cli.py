@@ -62,7 +62,9 @@ train_app = _group(
     "Delivered by T1.6 and T3.8; cutoff retraining by T5.5.",
 )
 evaluate_app = _group(
-    "evaluate", "Evaluate a run against baselines, per horizon and per slice. Delivered by T3.7."
+    "evaluate",
+    "Evaluate a run against baselines, per horizon and per slice. Delivered by T3.7; "
+    "ablations by T7.4.",
 )
 registry_app = _group(
     "registry", "Apply the promotion gate, promote a version or roll back. Delivered by T5.5."
@@ -482,6 +484,35 @@ def evaluate_baselines_command(
     directory = evaluate_baselines(get_settings(), run_id, mlflow_logging)
     typer.echo((directory / "summary.md").read_text(encoding="utf-8"))
     typer.echo(f"report -> {directory}")
+
+
+@evaluate_app.command("ablations")
+def evaluate_ablations(
+    mlflow_logging: bool = typer.Option(
+        True, "--mlflow/--no-mlflow", help="Also log the study to the cascade-ablations experiment."
+    ),
+) -> None:
+    """Refit M1 without each feature group and report what test PR-AUC loses (05 section 5)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.ablation import (
+        NoChampionError,
+        load_champion,
+        run_ablations,
+        summary_lines,
+    )
+
+    configure_logging("ablations")
+    settings = get_settings()
+    try:
+        expected = load_champion(settings).test_pr_auc
+        table = run_ablations(settings, mlflow_logging)
+    except NoChampionError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    primary = settings.prediction.primary_horizon_min
+    typer.echo("\n".join(summary_lines(table, expected, primary)))
+    typer.echo(f"figure and tables -> {settings.reports_path / 'assets' / 'eval'}/ablations.*")
 
 
 @registry_app.command("initial-gate")

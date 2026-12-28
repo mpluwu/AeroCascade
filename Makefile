@@ -192,8 +192,10 @@ tune: ## Train M1 with the Optuna search whatever the config says (needs up-core
 evaluate: ## Fit and evaluate baselines B0-B3 into reports/eval/baselines (needs up-core for MLflow)
 	$(UV_RUN) cascade evaluate baselines
 
-ablations: ## Run the ablation study (T7.4)
-	$(call not_implemented,T7.4)
+# Five fits with the champion's parameters: nothing removed (it must reproduce the champion), then
+# without rotation, weather, congestion and statistics. Needs `make dataset` and a champion.
+ablations: ## Refit M1 without each feature group (five fits; needs up-core) -> reports/assets/eval/ablations.*
+	$(UV_RUN) cascade evaluate ablations
 
 initial-gate: ## Gate the challenger against the baselines on test; champion if it passes (needs up-core)
 	$(UV_RUN) cascade registry initial-gate

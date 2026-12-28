@@ -57,8 +57,10 @@ Computed for M1 and every baseline, per horizon and overall:
   periods vs normal (`configs/anomalies.yaml`).
 - Plots: PR curves, reliability diagram, per-horizon PR-AUC line, slice bars, gain importance,
   mean |contribution|, top-20 false negatives/positives table (with features).
-- **Ablations (P1):** retrain M1 with fixed parameters without {rotation}, {weather},
-  {congestion}, {stats} groups → Δ PR-AUC at h=120. This quantifies the value of propagation.
+- **Ablations** (`cascade evaluate ablations`): refit M1 with the champion's parameters without
+  {rotation}, {weather}, {congestion}, {stats} → Δ PR-AUC at h=120, with a 95% interval from a
+  paired bootstrap over departure days. This quantifies the value of propagation. A first fit that
+  removes nothing must reproduce the champion's PR-AUC, or the study says it cannot be compared.
 - Output: `reports/eval/{run_id}/` (`metrics.json`, CSV tables, PNG/SVG figures, `summary.md`
   with tables only) and the same artifacts in MLflow.
 
@@ -87,6 +89,7 @@ metrics and slices, calibration, known limitations, ethical considerations, vers
 ## 9. Report assets (`make report-assets`, no prose)
 `reports/assets/` with a `MANIFEST.md` listing each file and what it shows:
 data overview (rows per month, base rate per month and hub, weather category distribution,
-missingness), architecture diagram (`.mmd`, and PNG if `mmdc` is available), evaluation tables
-(model vs baselines per horizon), PR and reliability plots, slice table, ablation table (P1),
-latency results (chapter 06), drift and retraining episode plots (chapter 07), demo-day list.
+missingness), architecture diagram (`.mmd`), evaluation tables (model vs baselines per horizon),
+PR and reliability plots, slice table, ablation table and figure, latency results (chapter 06),
+drift and retraining episode plots (chapter 07), demo-day list. The manifest also names what no
+command has written yet.
