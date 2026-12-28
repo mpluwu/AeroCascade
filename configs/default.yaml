@@ -201,7 +201,6 @@ dashboard:
     grafana: http://localhost:3001
     mlflow: http://localhost:5000
     airflow: http://localhost:8080
-    kafka_ui: http://localhost:8085
 
 http:
   user_agent: "cascade-mlops-course-project/0.1"   # add the repo URL once a public repo exists
