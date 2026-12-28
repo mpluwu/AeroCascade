@@ -68,9 +68,8 @@ def test_file_follows_the_template(number: str) -> None:
 
 
 def test_every_proposed_adr_quotes_its_decision_from_the_list() -> None:
-    numbers = proposed_numbers()
-    assert numbers, "this test only means something while proposed ADRs exist"
-    for number in numbers:
+    # No proposed ADR left is the finished state, so an empty list passes.
+    for number in proposed_numbers():
         decision = section_body(adr_files()[number].read_text(encoding="utf-8"), "## Decision")
         assert decision == f"{PLANNED_MARKER} {listed_adrs()[number]}"
 
