@@ -55,19 +55,25 @@ def latest_run(connection: Any) -> RunView | None:
     )
 
 
+# Flights first, then each one's latest score by index. Joining the two tables whole reads the same
+# rows, but for a run that has just started Postgres has no statistics yet, expects one row and
+# compares every score with every flight: 2 s and growing on a page that refreshes every 5.
 _LATEST_PREDICTIONS = """
-SELECT DISTINCT ON (p.flight_id)
-       p.flight_id, f.origin, f.dest, f.tail_number, f.sched_dep_utc, p.snapshot_time,
+SELECT f.flight_id, f.origin, f.dest, f.tail_number, f.sched_dep_utc, p.snapshot_time,
        p.horizon_min, p.trigger, p.p_del15, p.delay_q50_min, p.delay_q90_min, p.model_version,
        p.feature_schema_version, p.features
-FROM cascade.predictions p
-JOIN cascade.flights f ON f.sim_run_id = p.sim_run_id AND f.flight_id = p.flight_id
-LEFT JOIN cascade.labels l ON l.sim_run_id = p.sim_run_id AND l.flight_id = p.flight_id
-WHERE p.sim_run_id = %(run)s AND NOT p.is_shadow
-  AND p.snapshot_time <= %(now)s
+FROM cascade.flights f
+CROSS JOIN LATERAL (
+      SELECT * FROM cascade.predictions
+       WHERE sim_run_id = f.sim_run_id AND flight_id = f.flight_id AND NOT is_shadow
+         AND snapshot_time <= %(now)s
+       ORDER BY snapshot_time DESC, created_at DESC LIMIT 1) p
+WHERE f.sim_run_id = %(run)s
   AND f.sched_dep_utc > %(now)s AND f.sched_dep_utc <= %(until)s
-  AND (l.label_available_at IS NULL OR l.label_available_at > %(now)s)
-ORDER BY p.flight_id, p.snapshot_time DESC, p.created_at DESC
+  AND NOT EXISTS (
+      SELECT 1 FROM cascade.labels l
+       WHERE l.sim_run_id = f.sim_run_id AND l.flight_id = f.flight_id
+         AND l.label_available_at <= %(now)s)
 """
 
 
