@@ -296,6 +296,8 @@ def test_at_risk_splits_at_the_alert_budget_and_explains_the_alerts(fake: dict[s
     assert "factors" not in rest  # below the alert line: not explained
     assert list(alerts["trend"].iloc[0]) == [30.0, 80.0]
     assert alerts["sched_dep"].iloc[0] == "13:00 EDT"  # Tampa local
+    # From the sim clock to departure, not the 120 minutes of the latest score.
+    assert list(alerts["minutes_left"]) == [108]
     assert list(alerts["why_now"]) == ["inbound left the gate"]
     assert list(rest["why_now"]) == ["120 min before departure"]
     assert fake["explained"] == ["2026-07-20_UA_611_TPA_SFO_0642"]

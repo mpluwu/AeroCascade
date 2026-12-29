@@ -296,8 +296,12 @@ def factors(
     )
 
 
-def at_risk_view(table: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
-    """The ranked flights as shown: name, route, local departure, probability, range and trend."""
+def at_risk_view(table: pd.DataFrame, history: pd.DataFrame, now: datetime) -> pd.DataFrame:
+    """The ranked flights as shown: name, route, local departure, probability, range and trend.
+
+    The time left counts from the sim clock. ``horizon_min`` counts from the latest score, which can
+    be an hour old, so it only feeds the explanation.
+    """
     trend = (
         history.groupby("flight_id")["p_del15"].apply(list).to_dict() if not history.empty else {}
     )
@@ -307,6 +311,7 @@ def at_risk_view(table: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
         sched_dep=[
             local_time(t, o) for t, o in zip(table["sched_dep_utc"], table["origin"], strict=True)
         ],
+        minutes_left=(table["sched_dep_utc"] - pd.Timestamp(now)).dt.total_seconds() // 60,
         probability=table["p_del15"].map(percent),
         delay_range=table["delay_q50_min"].round().astype(int).astype(str)
         + "-"
@@ -322,7 +327,7 @@ RISK_COLUMNS = [
     "route",
     "sched_dep",
     "tail_number",
-    "horizon_min",
+    "minutes_left",
     "probability",
     "delay_range",
     "trend",
@@ -355,7 +360,7 @@ def _risk_table(view: pd.DataFrame, columns: list[str], key: str) -> None:
             "route": "Route",
             "sched_dep": "Departs (local)",
             "tail_number": "Tail",
-            "horizon_min": st.column_config.NumberColumn("In (min)", width=60),
+            "minutes_left": st.column_config.NumberColumn("In (min)", format="%d", width=60),
             "probability": st.column_config.ProgressColumn(
                 "P(delay ≥ 15 min)", min_value=0, max_value=100, format="%.0f%%", width=130
             ),
@@ -431,7 +436,7 @@ def page_at_risk() -> None:
         if table.empty:
             st.info("No departure matches these filters.")
             return
-        frame = at_risk_view(table, history)
+        frame = at_risk_view(table, history, run.sim_now)
         on_list = frame["flight_id"].isin(listed)
         alerts, rest = frame[on_list], frame[~on_list]
         explained = settings.dashboard.explain_max_rows
