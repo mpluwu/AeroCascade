@@ -1,0 +1,14 @@
+# Feast CLI view of the live project (P1: live weather only, no live flight data). See
+# feature_store.sim.yaml; tests/unit/test_featurestore.py keeps this equal to the code's configuration.
+project: cascade_live
+provider: local
+registry:
+  path: ../data/feast/live/registry.db
+  cache_ttl_seconds: 60
+online_store:
+  type: redis
+  connection_string: localhost:6379,db=1
+  skip_dedup: false
+offline_store:
+  type: file
+entity_key_serialization_version: 3

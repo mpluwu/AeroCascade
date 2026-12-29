@@ -1,0 +1,18 @@
+# Feast CLI view of the sim project, for `feast -c feature_repo -f feature_repo/feature_store.sim.yaml ...`.
+# Cascade's own code builds the same configuration from configs/default.yaml (cascade.featurestore.store
+# .repo_config), so containers only need CASCADE__REDIS__HOST. tests/unit/test_featurestore.py fails if
+# the two drift apart. Paths are relative to this folder.
+project: cascade_sim
+provider: local
+registry:
+  path: ../data/feast/sim/registry.db
+  cache_ttl_seconds: 60
+online_store:
+  type: redis
+  connection_string: localhost:6379,db=0
+  # The processor writes in simulated-time order, and a new run may replay an earlier day than the
+  # last one: Feast's default would silently skip those writes as older than what Redis holds.
+  skip_dedup: true
+offline_store:
+  type: file
+entity_key_serialization_version: 3

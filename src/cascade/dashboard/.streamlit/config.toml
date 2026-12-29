@@ -1,0 +1,16 @@
+# The dashboard's look, read by Streamlit because it sits next to app.py, on the host and in the image
+# alike. Colours are the ones of cascade.reporting.palette (tests/unit/test_dashboard_look.py checks
+# it), so a figure in the report and a page in the control room speak the same visual language.
+
+[theme]
+# One look for every viewer: the map and the figures are drawn for a light surface.
+base = "light"
+primaryColor = "#2a78d6"
+textColor = "#0b0b0b"
+headingFontSizes = ["1.6rem", "1.35rem", "1.1rem"]
+# Streamlit's 2.25rem cuts the sim clock off, which a controller reads first.
+metricValueFontSize = "1.4rem"
+
+[client]
+# No Deploy button and no developer menu.
+toolbarMode = "viewer"

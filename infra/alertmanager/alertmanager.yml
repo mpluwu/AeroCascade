@@ -1,0 +1,22 @@
+# Alertmanager for the observe profile (chapter 07 section 5). Every alert goes to one receiver, the
+# webhook inside the monitor service, which writes it to cascade.alerts; the rules themselves live in
+# infra/prometheus/rules/. Until the monitor service runs, deliveries fail and Alertmanager retries.
+route:
+  receiver: cascade-monitor
+  group_by: [alertname, severity]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: cascade-monitor
+    webhook_configs:
+      - url: http://monitor:8003/alertmanager
+        send_resolved: true
+        max_alerts: 50
+
+# A critical alert silences the warning of the same name, so one fault is not reported twice.
+inhibit_rules:
+  - source_matchers: [severity="crit"]
+    target_matchers: [severity="warn"]
+    equal: [alertname]

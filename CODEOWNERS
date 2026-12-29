@@ -1,0 +1,19 @@
+# Module owners. GitHub asks them to review changes to these paths.
+/src/cascade/reference/            @mpluwu
+/src/cascade/ingest/               @mpluwu
+/src/cascade/validate/             @mpluwu
+/src/cascade/normalize/            @mpluwu
+/configs/anomalies.yaml            @mpluwu
+/configs/station_overrides.yaml    @mpluwu
+/src/cascade/events/               @aitsham03
+/src/cascade/features/             @aitsham03
+/src/cascade/rotation/             @aitsham03
+/src/cascade/stream/               @aitsham03 @itu-itis23-gokcea23
+/feature_repo/                     @aitsham03
+/src/cascade/training/             @osmancan-sari
+/src/cascade/serving/              @itu-itis23-gokcea23
+/src/cascade/monitoring/           @itu-itis23-gokcea23
+/src/cascade/dashboard/            @itu-itis23-gokcea23
+/infra/                            @itu-itis23-gokcea23
+/airflow/                          @itu-itis23-gokcea23
+/.github/                          @itu-itis23-gokcea23

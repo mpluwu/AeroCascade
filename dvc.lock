@@ -1,0 +1,378 @@
+schema: '2.0'
+stages:
+  ingest_bts:
+    cmd: cascade ingest bts --start 2022-01 --end 2026-08
+    deps:
+    - path: src/cascade/ingest/bts.py
+      hash: md5
+      md5: f793d39370d186c48d7a0f5dddf5299e
+      size: 9281
+    - path: src/cascade/ingest/manifest.py
+      hash: md5
+      md5: 25ba325411f977798de448a5820cdd6e
+      size: 2677
+    params:
+      configs/default.yaml:
+        scope.carriers:
+        - UA
+        scope.data_end: 2026-08
+        scope.stats_start: 2022-01
+    outs:
+    - path: data/interim/bts_filtered
+      hash: md5
+      md5: b08b32d85641f1c4455d05bacba93af5.dir
+      size: 91468954
+      nfiles: 56
+    - path: data/manifests/bts.jsonl
+      hash: md5
+      md5: 2a5cddad556ca847ac4c2bee67ef8dc4
+      size: 29570
+  ref_airports:
+    cmd: cascade ref airports
+    deps:
+    - path: configs/station_overrides.yaml
+      hash: md5
+      md5: 8f9d92b3e00507d0d003a2294cd39ea2
+      size: 479
+    - path: data/interim/bts_filtered
+      hash: md5
+      md5: b08b32d85641f1c4455d05bacba93af5.dir
+      size: 91468954
+      nfiles: 56
+    - path: src/cascade/reference
+      hash: md5
+      md5: 3b36900b51289b39b3c11335bf57f28b.dir
+      size: 15872
+      nfiles: 4
+    params:
+      configs/default.yaml:
+        reference:
+          territory_networks:
+          - PR_ASOS
+          - VI_ASOS
+          - GU_ASOS
+          station_max_km: 15
+          min_flight_coverage: 0.98
+        scope.data_start: 2023-01
+    outs:
+    - path: data/reference
+      hash: md5
+      md5: b48c90ebeb3a74f850495a7ee861212e.dir
+      size: 120850
+      nfiles: 4
+  ingest_metar:
+    cmd: cascade ingest metar --start 2023-01 --end 2026-08
+    deps:
+    - path: data/reference/station_map.parquet
+      hash: md5
+      md5: cc6005bf58bbef75916bb7327405e836
+      size: 8822
+    - path: src/cascade/ingest/iem_metar.py
+      hash: md5
+      md5: 974d5b23dc4f40fb2eeedf02c956e1ba
+      size: 6307
+    params:
+      configs/default.yaml:
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+    outs:
+    - path: data/manifests/iem_metar.jsonl
+      hash: md5
+      md5: 37bdfd5bc76a821807499bb1c0c1285f
+      size: 213926
+  normalize_flights:
+    cmd: cascade normalize flights --start 2022-01 --end 2026-08
+    deps:
+    - path: data/interim/bts_filtered
+      hash: md5
+      md5: b08b32d85641f1c4455d05bacba93af5.dir
+      size: 91468954
+      nfiles: 56
+    - path: data/reference/airports.parquet
+      hash: md5
+      md5: 7efe836e6a0dcc962534e4ddfa2d975d
+      size: 15099
+    - path: src/cascade/normalize/flights.py
+      hash: md5
+      md5: 5019e8fbac41b93200b499093b03489e
+      size: 13986
+    - path: src/cascade/validate
+      hash: md5
+      md5: 49cc1d34d53157b0aff2dc6b822219b1.dir
+      size: 21888
+      nfiles: 4
+    params:
+      configs/default.yaml:
+        scope.exclude_airports: []
+        validation:
+          time_consistency_tolerance_min: 5
+          min_time_consistency: 0.995
+          sched_block_min_range:
+          - 15
+          - 1000
+          min_act_out_share: 0.995
+          min_tail_share: 0.98
+          row_count_tolerance: 0.3
+          row_count_trailing_months: 6
+          metar_min_reports_per_station_month: 500
+          metar_max_vis_missing_share: 0.2
+          metar_wind_kt_max: 150
+          metar_ceiling_ft_max: 30000
+    outs:
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: data/quarantine/bts
+      hash: md5
+      md5: 7e0eeb3ea805c836192769130e932ad1.dir
+      size: 892864
+      nfiles: 56
+  normalize_metar:
+    cmd: cascade normalize metar --start 2023-01 --end 2026-08
+    deps:
+    - path: data/manifests/iem_metar.jsonl
+      hash: md5
+      md5: 37bdfd5bc76a821807499bb1c0c1285f
+      size: 213926
+    - path: data/reference/station_map.parquet
+      hash: md5
+      md5: cc6005bf58bbef75916bb7327405e836
+      size: 8822
+    - path: src/cascade/normalize/metar.py
+      hash: md5
+      md5: e44af60f335d403c805c5fc2a9a08601
+      size: 12832
+    - path: src/cascade/validate
+      hash: md5
+      md5: 49cc1d34d53157b0aff2dc6b822219b1.dir
+      size: 21888
+      nfiles: 4
+    params:
+      configs/default.yaml:
+        events.metar_latency_min: 10
+        features.ceiling_cap_ft: 12000
+        features.visibility_cap_sm: 10
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+        validation:
+          time_consistency_tolerance_min: 5
+          min_time_consistency: 0.995
+          sched_block_min_range:
+          - 15
+          - 1000
+          min_act_out_share: 0.995
+          min_tail_share: 0.98
+          row_count_tolerance: 0.3
+          row_count_trailing_months: 6
+          metar_min_reports_per_station_month: 500
+          metar_max_vis_missing_share: 0.2
+          metar_wind_kt_max: 150
+          metar_ceiling_ft_max: 30000
+    outs:
+    - path: data/processed/metar
+      hash: md5
+      md5: b64038ec17b9d12db7c0eed6519416b2.dir
+      size: 207757723
+      nfiles: 4
+    - path: data/quarantine/metar
+      hash: md5
+      md5: b79e3d00ec8c923b373a54c78c9b9f9f.dir
+      size: 78373
+      nfiles: 4
+  build_events:
+    cmd: cascade events build --start 2023-01 --end 2026-08
+    deps:
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: data/processed/metar
+      hash: md5
+      md5: b64038ec17b9d12db7c0eed6519416b2.dir
+      size: 207757723
+      nfiles: 4
+    - path: src/cascade/events/builder.py
+      hash: md5
+      md5: 02de98bd400234482421ff9a949f076a
+      size: 16542
+    - path: src/cascade/events/schemas.py
+      hash: md5
+      md5: b33835ed3384ce25d977c0cabb261ee1
+      size: 7902
+    params:
+      configs/default.yaml:
+        events:
+          schedule_lead_hours: 24
+          metar_latency_min: 10
+          taf_latency_min: 10
+          clock_tick_min: 5
+          cancel_known_at: sched_dep
+          divert_known_at: sched_arr
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+    outs:
+    - path: data/events
+      hash: md5
+      md5: ba8ecf6dd2068a6a71d8f4fa269e19cb.dir
+      size: 1122865610
+      nfiles: 46
+  stats:
+    cmd: cascade features stats --start 2023-01 --end 2026-08
+    deps:
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: src/cascade/features/stats_job.py
+      hash: md5
+      md5: e1e1a90a0de8ce78066a7a157c1ab8b6
+      size: 14095
+    params:
+      configs/default.yaml:
+        features.stats_lookback_months: 12
+        features.stats_min_count: 30
+        features.stats_prior_weight: 50
+        prediction.delay_threshold_min: 15
+        rotation:
+          max_turn_hours: 12
+          chain_lookback_hours: 24
+          min_turn_default_min: 35
+          min_turn_bounds_min:
+          - 25
+          - 60
+          min_turn_quantile: 0.1
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+    outs:
+    - path: data/features/stats
+      hash: md5
+      md5: c10cd35c766ecbf1bd59c230da6a1ef1.dir
+      size: 2383270
+      nfiles: 176
+  backfill_features:
+    cmd: cascade features backfill --start 2023-01 --end 2026-08
+    deps:
+    - path: data/events
+      hash: md5
+      md5: ba8ecf6dd2068a6a71d8f4fa269e19cb.dir
+      size: 1122865610
+      nfiles: 46
+    - path: data/features/stats
+      hash: md5
+      md5: c10cd35c766ecbf1bd59c230da6a1ef1.dir
+      size: 2383270
+      nfiles: 176
+    - path: src/cascade/features
+      hash: md5
+      md5: 988f9c4e34cf7e6d26cbf7c93795aee0.dir
+      size: 98342
+      nfiles: 14
+    - path: src/cascade/rotation
+      hash: md5
+      md5: f3adacf37a93a55974334d18f81b29fb.dir
+      size: 5685
+      nfiles: 2
+    params:
+      configs/default.yaml:
+        feast.push_interval_min: 15
+        features.ceiling_cap_ft: 12000
+        features.holiday_window_days: 2
+        features.metar_max_age_min: 120
+        features.overdue_lookback_min: 120
+        features.schema_version: fs_v1
+        features.stats_lookback_months: 12
+        features.stats_min_count: 30
+        features.stats_prior_weight: 50
+        features.visibility_cap_sm: 10
+        features.weather_lookback_hours: 3
+        prediction:
+          delay_threshold_min: 15
+          horizons_min:
+          - 240
+          - 180
+          - 120
+          - 60
+          - 30
+          primary_horizon_min: 120
+          scoring_window_min: 240
+          cascade_lookahead_hours: 6
+          metar_retrigger: fltcat_change
+        replay.warmup_hours: 48
+        rotation:
+          max_turn_hours: 12
+          chain_lookback_hours: 24
+          min_turn_default_min: 35
+          min_turn_bounds_min:
+          - 25
+          - 60
+          min_turn_quantile: 0.1
+        scope.data_end: 2026-08
+        scope.data_start: 2023-01
+        scope.hubs:
+        - SFO
+        - ORD
+        - DEN
+        - EWR
+        - IAH
+        - IAD
+        - LAX
+    outs:
+    - path: data/features/airport_state
+      hash: md5
+      md5: 5a2bd47493349669ce62a27f1c0412ad.dir
+      size: 127435629
+      nfiles: 44
+    - path: data/features/snapshots
+      hash: md5
+      md5: 6706867d0713a81bb85a6c1105154eee.dir
+      size: 794352195
+      nfiles: 44
+  dataset:
+    cmd: cascade train dataset
+    deps:
+    - path: data/features/snapshots
+      hash: md5
+      md5: 6706867d0713a81bb85a6c1105154eee.dir
+      size: 794352195
+      nfiles: 44
+    - path: data/processed/flights
+      hash: md5
+      md5: 601ac32a92af1b9f87db23fb859188a1.dir
+      size: 163823402
+      nfiles: 56
+    - path: src/cascade/training/dataset.py
+      hash: md5
+      md5: cc774bd04aae4fccf721d946d3cc498f
+      size: 11809
+    params:
+      configs/default.yaml:
+        project.seed: 42
+        splits:
+          train:
+          - '2023-01-01'
+          - '2025-06-30'
+          valid:
+          - '2025-07-01'
+          - '2025-12-31'
+          test:
+          - '2026-01-01'
+          - '2026-06-30'
+          replay:
+          - '2026-07-01'
+          - 
+        training.delay_clip_min: 300
+        training.float_dtype: float32
+        training.horizon_sampling:
+          '120': 1.0
+          default: 0.35
+        training.max_rows: 6000000
+    outs:
+    - path: data/training
+      hash: md5
+      md5: a6ff1797ae5549291b271c2133ace355.dir
+      size: 378472513
+      nfiles: 4

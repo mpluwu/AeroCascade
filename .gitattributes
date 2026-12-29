@@ -1,0 +1,7 @@
+# LF everywhere: the team works in WSL, and a checkout from Windows must not turn scripts into CRLF.
+* text=auto eol=lf
+
+*.parquet binary
+*.zip binary
+*.png binary
+*.gz binary

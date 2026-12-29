@@ -1,0 +1,155 @@
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cascade"
+version = "0.1.0"
+description = "Weather-aware flight-delay propagation risk platform built on public US data."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+# Base dependencies are what every image needs. Everything heavy lives in an extra so that, for
+# example, the dashboard image does not carry LightGBM. Airflow is deliberately absent: ADR-008
+# isolates it in its own image, which calls this package's CLI from a separate venv.
+dependencies = [
+    "holidays>=0.60,<1",
+    "httpx>=0.27,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2,<3",
+    "pydantic-settings>=2.16,<3", # dotenv_filtering, see src/cascade/common/config.py
+    "pyyaml>=6,<7",
+    "structlog>=24,<27",
+    "typer>=0.12,<1",
+]
+
+[project.optional-dependencies]
+ingest = [
+    "airportsdata>=20240101", # calendar versions: a major bound has no meaning here
+    "defusedxml>=0.7,<1",
+    "duckdb>=1,<2",
+    "great-expectations>=1,<2",
+    "pandas>=2,<3",
+    "pyarrow>=21,<27",
+]
+stream = [
+    "confluent-kafka>=2,<3",
+    "feast>=0.65,<1",
+    "pandas>=2,<3",
+    "prometheus-client>=0.20,<1",
+    "pyarrow>=21,<27",
+    "redis>=5,<8",
+]
+serve = [
+    "bentoml>=1.4,<2",
+    "feast>=0.65,<1",
+    "lightgbm>=4,<5",
+    "mlflow>=3,<4",
+    "pandas>=2,<3",
+    "prometheus-client>=0.20,<1",
+    "pyarrow>=21,<27",
+    "redis>=5,<8", # Feast's online store for /what_if
+    "scikit-learn>=1.5,<2",
+]
+train = [
+    "boto3>=1.34,<2",
+    "duckdb>=1,<2",
+    "lightgbm>=4,<5",
+    "matplotlib>=3.9,<4",
+    "mlflow>=3,<4",
+    "optuna>=5,<6",
+    "pandas>=2,<3",
+    "pyarrow>=21,<27",
+    "scikit-learn>=1.5,<2",
+]
+monitor = [
+    "boto3>=1.34,<2",
+    "confluent-kafka>=2,<3", # reads dlq.v1 for the dead-letter counts
+    "evidently>=0.7,<0.8",
+    "fastapi>=0.110,<1",
+    "mlflow>=3,<4",
+    "pandas>=2,<3",
+    "prometheus-client>=0.20,<1",
+    "pyarrow>=21,<27",
+    "scikit-learn>=1.5,<2", # the shared metrics of cascade.training.metrics
+    "uvicorn>=0.30,<1",
+]
+dashboard = [
+    "pandas>=2,<3",
+    "plotly>=5,<6",
+    "pydeck>=0.9,<1",
+    "streamlit>=1,<2",
+]
+dev = [
+    "dvc[s3]>=3,<4",
+    "hypothesis>=6,<7",
+    "mypy>=1.13,<3",
+    "pre-commit>=4,<5",
+    "pytest>=8,<10",
+    "pytest-cov>=5,<8",
+    "ruff>=0.8,<1",
+    "types-PyYAML>=6,<7",
+]
+
+[project.scripts]
+cascade = "cascade.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cascade"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+# Ruff 0.17 also formats Python blocks inside Markdown by default. That would rewrite the
+# hand-aligned pseudocode in docs/spec, so ruff is limited to real Python files.
+include = ["*.py", "*.pyi", "**/pyproject.toml"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+# T20 enforces "no print in library or service code"; tests and helper scripts may print.
+"tests/**" = ["T20"]
+"scripts/**" = ["T20"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# A later -m on the command line wins, so `pytest -m integration` still selects those tests.
+addopts = "--strict-markers --import-mode=importlib -m 'not integration'"
+markers = [
+    "integration: needs running docker services; deselected by default so unit runs never need docker",
+]
+
+[tool.coverage.run]
+source_pkgs = ["cascade.common", "cascade.events", "cascade.features", "cascade.rotation"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 70
+
+# mypy's strict flag cannot be set per module, so `make typecheck` runs this config twice: once
+# plainly on src/cascade and once with --strict on common, events, features and rotation.
+# Packages without stubs are listed by name so a typo in one of our own imports still fails.
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = [
+    "boto3.*",
+    "botocore.*",
+    "defusedxml.*",
+    "evidently.*",
+    "pandas.*",
+    "plotly.*",
+    "pyarrow.*",
+    "pydeck.*",
+    "sklearn.*",
+]
+ignore_missing_imports = true
+
+# confluent_kafka.admin re-exports its public classes without listing them in __all__, which --strict
+# would otherwise reject; the alternative is importing from its private submodules.
+[[tool.mypy.overrides]]
+module = "confluent_kafka.admin"
+implicit_reexport = true
