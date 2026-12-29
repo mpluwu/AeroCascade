@@ -952,7 +952,8 @@
                 "value": null
               }
             ]
-          }
+          },
+          "noValue": "none"
         },
         "overrides": []
       },
