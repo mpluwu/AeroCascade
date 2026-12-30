@@ -42,20 +42,32 @@ def test_every_query_runs_as_the_read_only_role() -> None:
         queries.monitoring_metrics(connection, run)
         queries.latest_drift(connection, run)
         alerts = queries.open_alerts(connection, run)
+        day = queries.last_day(connection, run)
+        settled = queries.outcomes(connection, run, settings.prediction.primary_horizon_min)
     assert set(table.columns) >= {"risk", "features", "feature_schema_version"}
     assert seconds < 1.0  # the page asks every 5 s; a fresh run once took 2 to 3
     assert (departures["departures"] > 0).all()
     assert history.empty or (history["snapshot_time"] <= run.sim_now).all()
     assert legs is None or (legs["snapshot_time"].dropna() <= run.sim_now).all()
     assert counts["predictions_last_hour"] >= 0
+    assert day["from_the_future"] == 0  # the point-in-time rule, on the stored rows
+    assert settled["p_del15"].between(0, 1).all()
     # Only this run's alerts and the service alerts, which belong to no run.
     assert set(alerts["sim_run_id"].dropna()) <= {run.sim_run_id}
 
 
 @pytest.mark.parametrize(
-    "name", ["page_network", "page_at_risk", "page_rotation", "page_health", "page_what_if"]
+    ("module", "name"),
+    [
+        ("views", "page_network"),
+        ("views", "page_at_risk"),
+        ("views", "page_rotation"),
+        ("views", "page_health"),
+        ("views", "page_what_if"),
+        ("lifecycle", "page_lifecycle"),
+    ],
 )
-def test_every_page_renders_on_live_data(name: str) -> None:
-    script = f"from cascade.dashboard import views\nviews.{name}()\n"
+def test_every_page_renders_on_live_data(module: str, name: str) -> None:
+    script = f"from cascade.dashboard import {module}\n{module}.{name}()\n"
     app = AppTest.from_string(script, default_timeout=60).run()
     assert not app.exception, app.exception

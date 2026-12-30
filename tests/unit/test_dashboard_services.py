@@ -76,3 +76,43 @@ def test_health_probes_bento_readyz_and_the_workers_healthz() -> None:
     results = {h.service: h.ok for h in client(handler).health()}
     assert results == {"bento": True, "processor": True, "scorer": False}
     assert seen == ["localhost:3000/readyz", "localhost:8001/healthz", "localhost:8002/healthz"]
+
+
+def test_the_registry_answers_aliases_and_versions_newest_first() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/2.0/mlflow/")
+        if path == "registered-models/get":
+            model = {"aliases": [{"alias": "champion", "version": "4"}]}
+            return httpx.Response(200, json={"registered_model": model})
+        if path == "model-versions/search":
+            assert request.url.params["filter"] == "name='cascade-del15'"
+            stamp = "1798494396323"  # MLflow answers 64-bit numbers as text
+            tags = [{"key": "trigger_reason", "value": "new_month"}]
+            versions = [
+                {"version": "9", "creation_timestamp": stamp, "run_id": "r9", "tags": tags},
+                {"version": "10", "creation_timestamp": stamp, "run_id": "r10"},
+                {"version": "4", "creation_timestamp": stamp, "run_id": "r4"},
+            ]
+            return httpx.Response(200, json={"model_versions": versions})
+        assert path == "runs/get" and request.url.params["run_id"] == "r9"
+        data = {"metrics": [{"key": "test_ece_h120", "value": 0.02}]}
+        return httpx.Response(200, json={"run": {"data": data}})
+
+    services = client(handler)
+    found = services.registry(limit=2)
+    assert found is not None
+    assert found["aliases"] == {"champion": "4"}
+    assert [item["version"] for item in found["versions"]] == ["10", "9"]
+    assert found["versions"][1]["tags"] == {"trigger_reason": "new_month"}
+    assert str(found["versions"][0]["created"].date()) == "2026-12-28"
+    assert services.training_run("r9") == {
+        "metrics": {"test_ece_h120": 0.02},
+        "params": {},
+        "tags": {},
+    }
+
+
+def test_no_registry_is_not_an_error() -> None:
+    services = client(lambda _request: httpx.Response(403, text="host not allowed"))
+    assert services.registry() is None
+    assert services.training_run("r4") is None

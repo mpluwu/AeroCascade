@@ -14,7 +14,15 @@ import pandas as pd
 
 from cascade.dashboard import basemap
 from cascade.dashboard.wording import percent, trigger_text
-from cascade.reporting.palette import GRID, LEG_COLORS, MISSING, TEXT, TEXT_SECONDARY, rgb
+from cascade.reporting.palette import (
+    GRID,
+    LEG_COLORS,
+    MISSING,
+    SERIES_BLUE,
+    TEXT,
+    TEXT_SECONDARY,
+    rgb,
+)
 
 PAGE = "#ffffff"  # the page behind both drawings: rings, halos and hollow blocks take its colour
 
@@ -69,7 +77,7 @@ def network_map(frame: pd.DataFrame) -> Any:
     )
     return pdk.Deck(
         layers=[basemap.layer(), circles, codes],
-        initial_view_state=pdk.ViewState(latitude=38.3, longitude=-96.0, zoom=3.35),
+        initial_view_state=pdk.ViewState(latitude=38.3, longitude=-96.0, zoom=3.14),
         # No provider and no style of our own: only then does Streamlit leave its web tiles out.
         map_provider=None,
         tooltip={
@@ -237,5 +245,95 @@ def rotation_figure(legs: pd.DataFrame, history: pd.DataFrame, now: datetime) ->
         plot_bgcolor=PAGE,
         paper_bgcolor=PAGE,
         legend={"orientation": "h", "y": -0.16, "x": 0},
+    )
+    return figure
+
+
+# --- Model quality -------------------------------------------------------------------------------
+
+
+def score_bars(scores: dict[str, float]) -> Any:
+    """Horizontal bars, best last: every method grey, the served model (the last one) blue."""
+    import plotly.graph_objects as go
+
+    names = list(scores)
+    figure = go.Figure(
+        go.Bar(
+            x=list(scores.values()),
+            y=names,
+            orientation="h",
+            width=0.56,
+            marker={
+                "color": [MISSING] * (len(names) - 1) + [SERIES_BLUE],
+                "cornerradius": 4,
+            },
+            text=[f"{value:.3f}" for value in scores.values()],
+            textposition="outside",
+            textfont={"size": 14, "color": TEXT},
+            hovertemplate="%{y}: %{x:.3f}<extra></extra>",
+            cliponaxis=False,
+        )
+    )
+    figure.update_xaxes(visible=False, range=[0, max(scores.values()) * 1.15])
+    figure.update_yaxes(
+        autorange="reversed", tickfont={"size": 13, "color": TEXT}, ticks="", ticklabelstandoff=8
+    )
+    figure.update_layout(
+        height=190,
+        margin={"l": 0, "r": 10, "t": 4, "b": 4},
+        plot_bgcolor=PAGE,
+        paper_bgcolor=PAGE,
+    )
+    return figure
+
+
+def hourly_outcomes(settled: pd.DataFrame, minimum: int = 10) -> pd.DataFrame:
+    """Predicted and actual share of late departures per scheduled hour, in percent.
+
+    Hours with fewer than ``minimum`` flights are left out: one late flight would swing them.
+    """
+    hours = settled.assign(hour=pd.to_datetime(settled["sched_dep_utc"], utc=True).dt.floor("h"))
+    table = hours.groupby("hour").agg(
+        flights=("late", "size"), predicted=("p_del15", "mean"), actual=("late", "mean")
+    )
+    table = table[table["flights"] >= minimum]
+    return table.assign(predicted=100 * table["predicted"], actual=100 * table["actual"])
+
+
+def outcome_figure(hourly: pd.DataFrame) -> Any:
+    """Two lines on one axis: if the model is calibrated, they rise and fall together."""
+    import plotly.graph_objects as go
+
+    hourly = hourly.asfreq("h")  # an hour left out breaks the line instead of being drawn across
+    figure = go.Figure()
+    for column, name, colour in (
+        ("actual", "Actually late", TEXT_SECONDARY),
+        ("predicted", "Predicted 2 h ahead", SERIES_BLUE),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=hourly.index,
+                y=hourly[column],
+                name=name,
+                mode="lines+markers",
+                line={"width": 2.5, "color": colour},
+                marker={"size": 8, "line": {"color": PAGE, "width": 1.5}},
+                customdata=hourly["flights"],
+                hovertemplate=f"{name}: %{{y:.0f}}% of %{{customdata}} flights<extra></extra>",
+            )
+        )
+    figure.update_yaxes(rangemode="tozero", ticksuffix="%", gridcolor=GRID, zeroline=False)
+    figure.update_xaxes(
+        type="date", tickformat="%H:%M\n%d %b", showgrid=False, hoverformat="%d %b %H:%M UTC"
+    )
+    for axes in (figure.update_xaxes, figure.update_yaxes):
+        axes(tickfont={"color": TEXT_SECONDARY, "size": 12})
+    figure.update_layout(
+        height=250,
+        margin={"l": 0, "r": 10, "t": 30, "b": 0},
+        plot_bgcolor=PAGE,
+        paper_bgcolor=PAGE,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": 1.16, "x": 0, "font": {"size": 13}},
     )
     return figure

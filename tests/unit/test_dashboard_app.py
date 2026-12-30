@@ -1,5 +1,6 @@
 """The OCC pages rendered headless with Streamlit's AppTest, on fake queries and services."""
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -78,6 +79,57 @@ def legs() -> pd.DataFrame:
     )
 
 
+def settled() -> pd.DataFrame:
+    """Forty flights in two hours: the ten late ones are at SFO, where the model expects them."""
+    hour = pd.Timestamp("2026-07-20 13:00", tz="UTC")
+    late = [True] * 10 + [False] * 30
+    return pd.DataFrame(
+        {
+            "origin": ["SFO"] * 20 + ["TPA"] * 20,
+            "sched_dep_utc": [hour + timedelta(hours=i % 2) for i in range(40)],
+            "p_del15": [0.8 if value else 0.1 for value in late],
+            "late": late,
+        }
+    )
+
+
+GATE = {
+    "decision": "promoted",
+    "values": {"gain_vs_best_baseline": 0.0326},
+}
+REGISTRY = {
+    "aliases": {"champion": "4", "challenger": "9", "previous": "8"},
+    "versions": [
+        {
+            "version": version,
+            "created": pd.Timestamp("2026-12-29", tz="UTC"),
+            "run_id": f"r{version}",
+            "tags": tags,
+        }
+        for version, tags in (
+            ("9", {"trigger_reason": "new_month"}),
+            ("8", {"trigger_reason": "alert", "rolled_back_at": "2026-12-10"}),
+            ("4", {"gate_decision": json.dumps(GATE)}),
+            ("1", {"skeleton": "true", "gate_decision": "not json"}),
+        )
+    ],
+}
+TRAINING_RUN: dict[str, dict[str, Any]] = {
+    "metrics": {
+        "test_pr_auc_h120": 0.6131,
+        "best_baseline_test_pr_auc_h120": 0.5804,
+        "test_base_rate_h120": 0.1782,
+        "test_ece_h120": 0.0221,
+        "test_n_h120": 402681.0,
+    },
+    "params": {"best_baseline": "B3"},
+    "tags": {
+        "splits": '{"test": ["2026-01-01", "2026-06-30"]}',
+        "dvc_lock_sha": "77741cd683ec",
+    },
+}
+
+
 class FakeServices:
     def __init__(self, state: dict[str, Any]) -> None:
         self.state = state
@@ -111,6 +163,12 @@ class FakeServices:
         self.state["what_if_requests"].append(request)
         return self.state["what_if"]
 
+    def registry(self) -> dict[str, Any] | None:
+        return self.state["registry"]
+
+    def training_run(self, run_id: str) -> dict[str, dict[str, Any]] | None:
+        return self.state["training_run"] if run_id == "r4" else None
+
     def health(self) -> list[Health]:
         return [
             Health("bento", "u", True, ""),
@@ -130,7 +188,10 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "metrics": pd.DataFrame(),
         "drift": None,
         "alerts": pd.DataFrame(),
-        "model_info": {"models": [{"alias": "champion", "version": "4"}]},
+        "model_info": {"models": [{"alias": "champion", "version": "4", "run_id": "r4"}]},
+        "outcomes": settled(),
+        "registry": REGISTRY,
+        "training_run": TRAINING_RUN,
         "airport_states": pd.DataFrame(
             {
                 "airport": ["SFO", "ORD"],
@@ -201,6 +262,14 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "label_base_rate": 0.19,
         },
     )
+    monkeypatch.setattr(f"{q}.outcomes", lambda _c, _run, _horizon: state["outcomes"])
+    monkeypatch.setattr(
+        f"{q}.last_day",
+        lambda _c, _run: {
+            "scores": 9000, "shadow_scores": 9000, "from_the_future": 0, "event_scores": 2500,
+            "flights": 2170, "outcomes": 2100,
+        },
+    )  # fmt: skip
     monkeypatch.setattr(f"{q}.monitoring_metrics", lambda _c, _run: state["metrics"])
     monkeypatch.setattr(f"{q}.latest_drift", lambda _c, _run: state["drift"])
     monkeypatch.setattr(f"{q}.open_alerts", lambda _c, _run, limit=20: state["alerts"])
@@ -243,7 +312,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def page(name: str) -> AppTest:
-    script = f"from cascade.dashboard import views\nviews.{name}()\n"
+    module = "lifecycle" if name == "page_lifecycle" else "views"
+    script = f"from cascade.dashboard import {module}\n{module}.{name}()\n"
     return AppTest.from_string(script, default_timeout=30).run()
 
 
@@ -270,11 +340,21 @@ def test_network_draws_the_map_and_the_hub_table(fake: dict[str, Any]) -> None:
     hubs = app.dataframe[0].value.set_index("Hub")
     assert set(hubs.index) == set(get_settings().scope.hubs)
     assert hubs.loc["SFO", "Weather"] == "LIFR"
-    assert hubs.loc["SFO", "Overdue to leave now"] == 6.0
-    assert hubs.loc["SFO", "Ceiling (ft)"] == "300"
+    assert hubs.loc["SFO", "Overdue"] == 6.0
+    assert hubs.loc["SFO", "Ceiling"] == "300"
     assert hubs.loc["ORD", "Weather"] == "VFR"
-    assert hubs.loc["ORD", "Ceiling (ft)"] == "none"  # the features' cap: no low cloud
+    assert hubs.loc["ORD", "Ceiling"] == "none"  # the features' cap: no low cloud
     assert hubs.loc["DEN", "Weather"] == "no report"
+    shown = metrics(app)
+    assert shown["Departures, next 2 h"] == "17"
+    assert shown["On the alert list, next 4 h"] == "1"  # 10% of two flights, never fewer than one
+    assert shown["Delay expected on the list"] == "0.7 h"  # UA 611's median, 40 min
+    assert shown["Hubs in low cloud or fog"] == "SFO"
+
+
+def test_a_weather_cell_has_the_colour_of_its_circle() -> None:
+    assert views.weather_style("LIFR").startswith("background-color: #0d366b; color: #ffffff")
+    assert "background" not in views.weather_style("no report")
 
 
 def test_network_without_airport_state_says_so(fake: dict[str, Any]) -> None:
@@ -354,7 +434,8 @@ def test_picking_a_row_keeps_the_aircraft_when_the_ranking_moves(
 
 def test_no_run_yet_says_how_to_start_one(fake: dict[str, Any]) -> None:
     fake["run"] = None
-    for name in ("page_network", "page_at_risk", "page_rotation", "page_health", "page_what_if"):
+    for name in ("page_network", "page_at_risk", "page_rotation", "page_health", "page_what_if",
+                 "page_lifecycle"):  # fmt: skip
         app = page(name)
         assert not app.exception, name
         assert "make replay" in app.info[0].value, name
@@ -395,6 +476,53 @@ def monitoring(**values: float) -> pd.DataFrame:
             for name, value in values.items()
         ]
     )
+
+
+def test_health_draws_predicted_against_actual_from_the_first_hours(fake: dict[str, Any]) -> None:
+    app = page("page_health")
+    assert app.get("plotly_chart")
+    fake["outcomes"] = settled().head(8)  # too few flights in each hour to say anything
+    app = page("page_health")
+    assert not app.get("plotly_chart")
+    assert "Needs two hours" in app.info[0].value
+
+
+def test_lifecycle_shows_each_stage_with_its_own_evidence(fake: dict[str, Any]) -> None:
+    fake["drift"] = {"share_drifted": 0.33}
+    app = page("page_lifecycle")
+    assert not app.exception
+    tiles = {metric.label: (metric.value, metric.delta) for metric in app.metric}
+    assert tiles["Flights handled, last 24 h"] == ("2,170", "")
+    assert tiles["Scores that used future data"] == ("0 of 18,000", "")
+    assert tiles["Test PR-AUC, 120 min before departure"] == ("0.613", "+0.033 vs best baseline")
+    assert tiles["Serving"] == ("Champion v4", "")
+    assert tiles["Late departures: predicted / actual"] == ("28% / 25%", "")
+    assert tiles["Newest version"] == ("v9", "")
+    # Four of the ten late flights fit on a list of 10% of the forty flights.
+    assert tiles["Late flights caught by checking 10%"] == ("40%", "")
+    versions, groups = (table.value for table in app.dataframe)
+    assert list(versions["Role now"]) == ["challenger", "previous", "champion", ""]
+    assert list(versions["Why it was trained"]) == [
+        "a new month of data", "a quality alert", "first full training", "first end-to-end test",
+    ]  # fmt: skip
+    assert list(versions["Gate"]) == ["waiting", "rolled back", "promoted", "waiting"]
+    assert versions["PR-AUC gain"].iloc[2] == pytest.approx(0.0326)
+    assert list(groups["Actually late"]) == [50.0, 0.0]
+    assert groups["Late flights caught"].iloc[0] == 40.0
+    assert app.get("plotly_chart")
+
+
+def test_lifecycle_without_the_registry_keeps_the_rest(fake: dict[str, Any]) -> None:
+    fake["registry"], fake["training_run"], fake["model_info"] = None, None, None
+    fake["outcomes"] = settled().head(0)
+    app = page("page_lifecycle")
+    assert not app.exception
+    shown = metrics(app)
+    assert shown["Flights handled, last 24 h"] == "2,170"
+    assert shown["Test PR-AUC, 120 min before departure"] == "n/a"
+    assert shown["Newest version"] == "n/a"
+    said = " ".join(item.value for item in app.info)
+    assert "MLflow" in said and "No late departure yet" in said
 
 
 def test_health_shows_services_counts_and_what_is_not_there_yet(fake: dict[str, Any]) -> None:

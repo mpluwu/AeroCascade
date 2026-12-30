@@ -8,10 +8,11 @@ from importlib import resources
 import pandas as pd
 import pytest
 
-from cascade.dashboard import basemap, figures, wording
+from cascade.dashboard import basemap, figures, style, wording
 from cascade.features import engine
 from cascade.monitoring import catalog
 from cascade.reporting import palette
+from cascade.training import retrain
 
 NOW = datetime(2026, 7, 22, 19, 52, tzinfo=UTC)
 
@@ -191,3 +192,41 @@ def test_a_leg_has_one_colour_in_both_panels() -> None:
     third = [t for t in figure.data if t.type == "bar" and round(float(t.y[0]), 2) == 2.12]
     assert line.line.color == palette.LEG_COLORS[2]
     assert third[0].marker.line.color == palette.LEG_COLORS[2]
+
+
+# --- Lifecycle page ------------------------------------------------------------------------------
+
+
+def test_every_retrain_reason_has_words() -> None:
+    for reason in retrain.REASONS:
+        assert wording.reason_text({"trigger_reason": reason}) not in (reason, "")
+    assert wording.reason_text({}) == "first full training"
+
+
+def test_the_latest_event_of_a_version_is_what_is_told() -> None:
+    assert wording.decision_text({}, {"decision": "rejected"}) == "rejected"
+    assert wording.decision_text({"manual_promotion": "{}"}, {}) == "promoted by a person"
+    gone = {"manual_promotion": "{}", "rolled_back_at": "2026-12-10"}
+    assert wording.decision_text(gone, {"decision": "promoted"}) == "rolled back"
+
+
+def test_hours_with_few_flights_are_not_drawn() -> None:
+    hour = pd.Timestamp("2026-07-22 14:00", tz="UTC")
+    frame = pd.DataFrame(
+        {
+            "sched_dep_utc": [hour] * 10 + [hour + timedelta(hours=1)] * 9,
+            "p_del15": [0.2] * 19,
+            "late": [True] * 5 + [False] * 14,
+        }
+    )
+    hourly = figures.hourly_outcomes(frame)
+    assert list(hourly.index) == [hour]
+    assert hourly["actual"].iloc[0] == 50.0
+    assert hourly["predicted"].iloc[0] == pytest.approx(20.0)
+    gap = pd.concat([hourly, hourly.rename(index={hour: hour + timedelta(hours=3)})])
+    actual = figures.outcome_figure(gap).data[0]
+    assert len(actual.x) == 4 and pd.isna(actual.y[1])  # the line breaks where there is no data
+
+
+def test_a_fact_from_outside_cannot_become_markup() -> None:
+    assert "<b>" not in style.facts([("Schema", "<b>fs_v1</b>")])

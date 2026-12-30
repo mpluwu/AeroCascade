@@ -317,3 +317,84 @@ def open_alerts(connection: Any, run: RunView, limit: int = 20) -> pd.DataFrame:
     return pd.DataFrame(
         rows, columns=["created_at", "severity", "rule", "sim_run_id", "message", "action"]
     )
+
+
+# --- ML lifecycle page and the outcomes chart ----------------------------------------------------
+
+DAY = timedelta(hours=24)
+LATE = timedelta(minutes=15)  # del15, the project's definition of a late departure
+
+
+def last_day(connection: Any, run: RunView) -> dict[str, Any]:
+    """What the pipeline handled in the last 24 simulated hours, one number per stage.
+
+    ``from_the_future`` counts scores whose newest input was observed after the score was made. It
+    is zero by design; counting it on the stored rows is the proof (golden rule 1).
+    """
+    window = {"run": run.sim_run_id, "from": run.sim_now - DAY, "now": run.sim_now}
+    scores = connection.execute(
+        """SELECT count(*) FILTER (WHERE NOT is_shadow), count(*) FILTER (WHERE is_shadow),
+                  count(*) FILTER (WHERE max_source_time > snapshot_time),
+                  count(*) FILTER (WHERE NOT is_shadow AND trigger LIKE 'event:%%')
+             FROM cascade.predictions
+            WHERE sim_run_id = %(run)s AND snapshot_time > %(from)s AND snapshot_time <= %(now)s""",
+        window,
+    ).fetchone()
+    flights = connection.execute(
+        """SELECT count(*), count(*) FILTER (WHERE l.label_available_at <= %(now)s)
+             FROM cascade.flights f
+             LEFT JOIN cascade.labels l ON l.sim_run_id = f.sim_run_id AND l.flight_id = f.flight_id
+            WHERE f.sim_run_id = %(run)s AND f.sched_dep_utc > %(from)s
+              AND f.sched_dep_utc <= %(now)s""",
+        window,
+    ).fetchone()
+    scores, flights = scores or (0, 0, 0, 0), flights or (0, 0)
+    return {
+        "scores": int(scores[0]),
+        "shadow_scores": int(scores[1]),
+        "from_the_future": int(scores[2]),
+        "event_scores": int(scores[3]),
+        "flights": int(flights[0]),
+        "outcomes": int(flights[1]),
+    }
+
+
+def outcomes(connection: Any, run: RunView, horizon_min: int) -> pd.DataFrame:
+    """Flights of the last 24 h whose lateness is settled, with the champion's score for each.
+
+    The score is the one made ``horizon_min`` before departure. A flight counts once its schedule
+    is 15 minutes past: by then it left on time, was cancelled (left out) or is late, whether it
+    has gone or not. Waiting for the gate-out instead would drop the flights that are late now.
+    """
+    rows = connection.execute(
+        """SELECT f.origin, f.sched_dep_utc, p.p_del15,
+                  NOT (coalesce(l.label_available_at <= %(now)s, false) AND NOT l.del15)
+             FROM cascade.flights f
+             JOIN LATERAL (
+                  SELECT p_del15 FROM cascade.predictions
+                   WHERE sim_run_id = f.sim_run_id AND flight_id = f.flight_id AND NOT is_shadow
+                     AND trigger = %(trigger)s
+                   ORDER BY created_at DESC LIMIT 1) p ON true
+             LEFT JOIN cascade.labels l ON l.sim_run_id = f.sim_run_id AND l.flight_id = f.flight_id
+            WHERE f.sim_run_id = %(run)s AND f.sched_dep_utc > %(from)s
+              AND f.sched_dep_utc <= %(settled)s
+              AND NOT (coalesce(l.cancelled, false) AND l.label_available_at <= %(now)s)""",
+        {
+            "run": run.sim_run_id,
+            "from": run.sim_now - DAY,
+            "settled": run.sim_now - LATE,
+            "now": run.sim_now,
+            "trigger": f"time:h{horizon_min}",
+        },
+    ).fetchall()
+    frame = pd.DataFrame(rows, columns=["origin", "sched_dep_utc", "p_del15", "late"])
+    return frame.astype({"p_del15": float, "late": bool})
+
+
+def caught(frame: pd.DataFrame, share: float) -> float | None:
+    """Share of the late flights among the ``share`` of flights with the highest probability."""
+    late = int(frame["late"].sum()) if not frame.empty else 0
+    if not late:
+        return None
+    listed = frame.nlargest(max(1, round(len(frame) * share)), "p_del15")
+    return float(listed["late"].sum() / late)
