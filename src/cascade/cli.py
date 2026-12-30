@@ -510,6 +510,35 @@ def evaluate_ablations(
     typer.echo(f"figure and tables -> {settings.reports_path / 'assets' / 'eval'}/ablations.*")
 
 
+@evaluate_app.command("tail-swaps")
+def evaluate_tail_swaps(
+    month: str = typer.Option(None, "--month", help="Test month YYYY-MM (default: the first one)."),
+    fraction: float = typer.Option(0.05, "--fraction", help="Share of flights to swap."),
+    seed: int = typer.Option(None, "--seed", help="Seed of the swaps (default: project.seed)."),
+) -> None:
+    """Swap some tail numbers and report what the champion's test PR-AUC loses (10 section 2)."""
+    from cascade.common.config import get_settings
+    from cascade.common.logs import configure_logging
+    from cascade.training.ablation import NoChampionError
+    from cascade.training.tail_swaps import run_tail_swaps
+
+    configure_logging("tail-swaps")
+    settings = get_settings()
+    try:
+        result = run_tail_swaps(settings, month, fraction, seed)
+    except (NoChampionError, FileNotFoundError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"{result['month']}: {result['flights_swapped']} of {result['flights_with_tail']} "
+        f"flights swapped\n"
+        f"PR-AUC at h={result['horizon_min']}: {result['pr_auc_original']:.4f} -> "
+        f"{result['pr_auc_swapped']:.4f} ({result['delta_pr_auc']:+.4f}, 95% interval "
+        f"{result['delta_low']:+.4f} to {result['delta_high']:+.4f})"
+    )
+    typer.echo(f"tables -> {settings.reports_path / 'assets' / 'eval'}/tail_swaps.*")
+
+
 @registry_app.command("initial-gate")
 def registry_initial_gate(
     version: str | None = typer.Option(
