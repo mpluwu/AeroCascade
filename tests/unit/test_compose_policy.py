@@ -132,6 +132,11 @@ def test_dashboard_logs_in_as_the_read_only_role() -> None:
     assert environment["POSTGRES_READONLY_PASSWORD"].startswith("${POSTGRES_READONLY_PASSWORD:?")
 
 
+def test_dashboard_reads_the_registry_inside_the_network() -> None:
+    environment = services()["dashboard"]["environment"]
+    assert environment["CASCADE__MLFLOW__TRACKING_URI"] == "http://mlflow:5000"
+
+
 def test_project_and_network_names_are_fixed() -> None:
     assert compose()["name"] == "cascade"
     assert compose()["networks"]["cascade"]["name"] == "cascade"

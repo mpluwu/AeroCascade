@@ -27,6 +27,7 @@ import streamlit as st
 from cascade.common.config import get_settings
 from cascade.dashboard import figures, queries
 from cascade.dashboard.services import Services
+from cascade.dashboard.style import card
 from cascade.dashboard.wording import (
     METRIC_NAMES,
     SEVERITY,
@@ -49,12 +50,6 @@ STATE_COLUMNS = (
     "dep_delay_mean_60m",
     "as_of",
 )
-# Streamlit has no option for page margins, and its defaults push the map below the fold.
-MARGINS = """<style>
-[data-testid="stMainBlockContainer"] {padding: 4.4rem 2.5rem 2rem 2.5rem;}
-[data-testid="stHeading"] h1 {padding: 0;}
-[data-testid="stHeading"] h3 {padding: 0.4rem 0 0.2rem 0;}
-</style>"""
 
 
 @st.cache_resource
@@ -140,7 +135,10 @@ def header(connection: Any) -> queries.RunView | None:
     versions = {m["alias"]: m["version"] for m in (info or {}).get("models", [])}
     champion = versions.get("champion") or run.champion_version
     challenger = f"v{versions['challenger']}" if "challenger" in versions else "none"
-    title, clock, replay, models, alerts = st.columns([2.2, 1.5, 1.2, 1.2, 0.7])
+    band = st.container(key="band")
+    title, clock, replay, models, alerts = band.columns(
+        [2.2, 1.5, 1.2, 1.2, 0.7], vertical_alignment="center"
+    )
     with title:
         st.title("Cascade", anchor=False)
         st.caption(f"Flight-delay propagation risk · {run.sim_run_id}")
@@ -206,21 +204,59 @@ def network_frame(
     return frame
 
 
-def hub_table(frame: pd.DataFrame, hours: int) -> pd.DataFrame:
-    """The hubs' weather and traffic, one row each, in a fixed order so a row stays where it is."""
+def hub_table(frame: pd.DataFrame, listed: dict[str, int]) -> pd.DataFrame:
+    """The hubs' weather and traffic, one row each, in a fixed order so a row stays where it is.
+
+    ``listed`` counts the flights on the alert list per origin.
+    """
     hubs = frame[frame["is_hub"]].sort_values("airport")
     return pd.DataFrame(
         {
             "Hub": hubs["airport"],
             "Weather": hubs["category"],
-            "Visibility (sm)": hubs["vis_sm"],
-            "Ceiling (ft)": hubs["ceiling_ft"].map(ceiling_text),
-            "Wind (kt)": hubs["wind_kt"],
-            f"Departures, next {hours} h": hubs["departures"],
-            "Overdue to leave now": hubs["overdue_deps_now"],
-            "Mean departure delay, last 60 min": hubs["dep_delay_mean_60m"],
-            "State as of (UTC)": pd.to_datetime(hubs["as_of"], utc=True).dt.strftime("%H:%M"),
+            "Visibility": hubs["vis_sm"],
+            "Ceiling": hubs["ceiling_ft"].map(ceiling_text),
+            "Wind": hubs["wind_kt"],
+            "Leaving": hubs["departures"],
+            "Overdue": hubs["overdue_deps_now"],
+            "Mean delay": hubs["dep_delay_mean_60m"],
+            "At risk": [listed.get(airport, 0) for airport in hubs["airport"]],
         }
+    )
+
+
+def weather_style(category: str) -> str:
+    """Colour a weather cell like its circle on the map, with ink that stays readable on it."""
+    if category not in FLTCAT_NAMES:
+        return f"color: {MISSING}"
+    index = FLTCAT_NAMES.index(category)
+    ink = "#ffffff" if index else "#0b0b0b"
+    return f"background-color: {FLTCAT_COLORS[index]}; color: {ink}; font-weight: 600"
+
+
+def alert_list(ranked: pd.DataFrame, share: float) -> pd.DataFrame:
+    """The network's highest risks: the share of departures a controller has time for."""
+    return ranked.head(max(1, round(len(ranked) * share)))
+
+
+def _network_tiles(ranked: pd.DataFrame, frame: pd.DataFrame, hours: int) -> None:
+    """The state of the network in five numbers."""
+    alerts = alert_list(ranked, get_settings().dashboard.alert_budget_share)
+    bad = frame[frame["is_hub"] & frame["category"].isin(["IFR", "LIFR"])]["airport"]
+    columns = st.columns(5)
+    columns[0].metric(f"Departures, next {hours} h", f"{int(frame['departures'].sum()):,}")
+    columns[1].metric("On the alert list, next 4 h", f"{len(alerts):,}")
+    columns[2].metric(
+        "Delay expected on the list",
+        f"{alerts['delay_q50_min'].astype(float).sum() / 60:.1f} h",
+        help="Sum of the median delays of the flights on the alert list.",
+    )
+    overdue = pd.to_numeric(frame["overdue_deps_now"], errors="coerce").sum()
+    columns[3].metric("Overdue to leave now", f"{overdue:.0f}")
+    columns[4].metric(
+        "Hubs in low cloud or fog",
+        ", ".join(bad) or "none",
+        help="Hubs whose weather needs instrument approaches (IFR or LIFR).",
     )
 
 
@@ -236,40 +272,66 @@ def page_network() -> None:
             if run is None:
                 return
             departures = queries.departures_by_airport(connection, run, hours)
+            ranked = queries.at_risk(
+                connection, run, settings.dashboard.ranking_alpha, settings.dashboard.ranking_beta
+            )
         airports = sorted(set(departures["airport"]) | set(settings.scope.hubs))
         states = services().airport_states(airports)
         frame = network_frame(departures, states, settings.scope.hubs, hours)
-        st.subheader(f"Network: departures in the next {hours} h", anchor=False)
+        listed = alert_list(ranked, settings.dashboard.alert_budget_share)["origin"].value_counts()
         if states is None:
             st.warning("Airport state unavailable (BentoML or Feast): colours show no report.")
-        if frame["lat"].notna().any():
-            st.pydeck_chart(
-                figures.network_map(frame),
-                height=figures.MAP_HEIGHT,
-                alt="Map of US airports by weather and departures; the hubs are in the table below",
+        with card("network_tiles"):
+            _network_tiles(ranked, frame, hours)
+        left, right = st.columns([1.42, 1])
+        with left, card("map", height="stretch"):
+            st.subheader(f"Network: departures in the next {hours} h", anchor=False)
+            if frame["lat"].notna().any():
+                st.pydeck_chart(
+                    figures.network_map(frame),
+                    height=figures.MAP_HEIGHT,
+                    alt="Map of US airports by weather and departures; the hubs are in the table",
+                )
+                _legend()
+            else:
+                st.info("No airport positions: the reference (data/reference) is not available.")
+        with right, card("hubs", height="stretch"):
+            st.subheader("Hubs now", anchor=False)
+            st.dataframe(
+                hub_table(frame, listed.to_dict()).style.map(weather_style, subset=["Weather"]),
+                hide_index=True,
+                width="stretch",
+                row_height=52,
+                placeholder="-",
+                column_config={
+                    "Visibility": st.column_config.NumberColumn(
+                        "Vis.", format="%g", help="Visibility in statute miles."
+                    ),
+                    "Ceiling": st.column_config.TextColumn(
+                        alignment="right", help="Lowest broken cloud layer, in feet."
+                    ),
+                    "Wind": st.column_config.NumberColumn(format="%.0f", help="Knots."),
+                    "Leaving": st.column_config.NumberColumn(
+                        help=f"Departures scheduled in the next {hours} h."
+                    ),
+                    "Overdue": st.column_config.NumberColumn(
+                        format="%.0f", help="Past their departure time and still at the gate."
+                    ),
+                    "Mean delay": st.column_config.NumberColumn(
+                        "Delay", format="%.0f min", help="Mean departure delay, last 60 min."
+                    ),
+                    "At risk": st.column_config.NumberColumn(
+                        help="Flights on the alert list, next 4 h."
+                    ),
+                },
             )
-            _legend()
-        else:
-            st.info("No airport positions: the reference (data/reference) is not available.")
-        st.dataframe(
-            hub_table(frame, hours),
-            hide_index=True,
-            width="stretch",
-            placeholder="no data",
-            column_config={
-                "Visibility (sm)": st.column_config.NumberColumn(format="%g"),
-                "Ceiling (ft)": st.column_config.TextColumn(alignment="right"),
-                "Wind (kt)": st.column_config.NumberColumn(format="%.0f"),
-                "Overdue to leave now": st.column_config.NumberColumn(format="%.0f"),
-                "Mean departure delay, last 60 min": st.column_config.NumberColumn(
-                    format="%.0f min"
-                ),
-            },
-        )
-        st.caption(
-            "Weather and traffic are pushed by the stream processor every "
-            f"{settings.feast.push_interval_min} simulated minutes."
-        )
+            newest = pd.to_datetime(frame["as_of"], utc=True).max()
+            st.caption(
+                "Weather and traffic "
+                + ("" if absent(newest) else f"as of {newest:%H:%M} UTC, ")
+                + "pushed by the stream processor every "
+                f"{settings.feast.push_interval_min} simulated minutes."
+            )
 
     view()
 
@@ -607,18 +669,19 @@ def page_rotation() -> None:
         heading.subheader(f"Rotation of {tail}, 12 h either side of the sim clock", anchor=False)
         if legs.empty:
             return
-        st.markdown(rotation_story(legs, run.sim_now))
-        st.plotly_chart(
-            figures.rotation_figure(legs, history, run.sim_now),
-            width="stretch",
-            config={"displayModeBar": False},
-        )
-        st.caption(
-            "Top: grey is the schedule, a filled block has left, an outlined block is projected "
-            "from the latest q50 and its thin tail reaches to q90; blocks keep the scheduled "
-            "length. Bottom: each leg's probability; a diamond is a re-score after something "
-            "happened upstream, which is the delay travelling down the rotation."
-        )
+        with card("rotation"):
+            st.markdown(rotation_story(legs, run.sim_now))
+            st.plotly_chart(
+                figures.rotation_figure(legs, history, run.sim_now),
+                width="stretch",
+                config={"displayModeBar": False},
+            )
+            st.caption(
+                "Top: grey is the schedule, a filled block has left, an outlined block is "
+                "projected from the latest q50 and its thin tail reaches to q90; blocks keep the "
+                "scheduled length. Bottom: each leg's probability; a diamond is a re-score after "
+                "something happened upstream, which is the delay travelling down the rotation."
+            )
         st.dataframe(
             rotation_table(legs, run.sim_now),
             hide_index=True,
@@ -679,14 +742,31 @@ def _window_text(row: Any) -> str:
     return f"{start:%d %b %H:%M} to {end:%d %b %H:%M} UTC"
 
 
+def _outcomes(settled: pd.DataFrame) -> None:
+    """Predicted against actual lateness by hour: the live check that needs no closed day."""
+    st.subheader("Do the predictions come true?", anchor=False)
+    hourly = figures.hourly_outcomes(settled)
+    if len(hourly) < 2:
+        st.info("Needs two hours of departures with a known outcome.")
+        return
+    st.plotly_chart(
+        figures.outcome_figure(hourly), width="stretch", config={"displayModeBar": False}
+    )
+    st.caption(
+        "Share of departures at least 15 minutes late, by scheduled hour (UTC), last 24 simulated "
+        "hours. When the lines move together, the probabilities can be taken at face value."
+    )
+
+
 def _performance(metrics: pd.DataFrame) -> None:
     """The champion's latest daily window, next to the PR-AUC its base rate leads one to expect."""
     st.subheader("Model quality", anchor=False)
     lead = latest_value(metrics, catalog.PR_AUC, "champion")
     if lead is None:
         st.info(
-            "No daily window yet: the monitor service writes one when a simulated day has closed "
-            "and its delays are known."
+            "No daily window yet: the monitor service writes one at "
+            f"{get_settings().monitoring.window_offset_hours:02d}:00 UTC of the sim clock, for "
+            "a day the run has covered from its start."
         )
         return
     expected = latest_value(metrics, catalog.PR_AUC_EXPECTED, "champion")
@@ -782,6 +862,7 @@ def page_health() -> None:
             metrics = queries.monitoring_metrics(connection, run)
             drift = queries.latest_drift(connection, run)
             alerts = queries.open_alerts(connection, run)
+            settled = queries.outcomes(connection, run, settings.prediction.primary_horizon_min)
         with st.container(horizontal=True, vertical_alignment="center"):
             for health in services().health():
                 name = SERVICE_NAMES.get(health.service, health.service)
@@ -789,47 +870,53 @@ def page_health() -> None:
                     st.badge(f"{name}: running", icon=":material/check_circle:", color="green")
                 else:
                     st.badge(f"{name}: not answering", icon=":material/error:", color="red")
-        st.subheader("Last simulated hour", anchor=False)
-        columns = st.columns(5)
-        columns[0].metric("Champion scores", f"{counts['predictions_last_hour']:,}")
-        columns[1].metric("Shadow scores (challenger)", f"{counts['shadow_last_hour']:,}")
-        stale = counts["stale_metar_share"]
-        columns[2].metric(
-            "Scores on stale weather",
-            "n/a" if stale is None else f"{stale:.1%}",
-            help="Origin weather report missing or older than "
-            f"{settings.features.metar_max_age_min} minutes.",
-        )
-        mean_p = counts["mean_p_del15"]
-        columns[3].metric(
-            METRIC_NAMES[catalog.MEAN_P], "n/a" if mean_p is None else f"{mean_p:.0%}"
-        )
-        base = counts["label_base_rate"]
-        columns[4].metric(
-            "Delayed 15+ min so far",
-            "n/a" if base is None else f"{base:.0%}",
-            help=f"Over the {counts['labels_known']:,} departures whose outcome is known by now.",
-        )
-        _performance(metrics)
-        _data_quality(metrics, drift)
-        if not metrics.empty:
-            with st.expander("Every number of the latest windows"):
-                st.dataframe(monitoring_table(metrics), hide_index=True, width="stretch")
-        st.subheader("Open alerts", anchor=False)
-        if alerts.empty:
-            st.caption("No open alerts for this run.")
-        else:
-            st.dataframe(
-                alert_table(alerts),
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    "Raised (UTC)": st.column_config.TextColumn(width=115),
-                    "Severity": st.column_config.TextColumn(width=105),
-                    "Rule": st.column_config.TextColumn(width=130),
-                    "What happened": st.column_config.TextColumn(width=740),
-                },
+        with card("hour"):
+            st.subheader("Last simulated hour", anchor=False)
+            columns = st.columns(5)
+            columns[0].metric("Champion scores", f"{counts['predictions_last_hour']:,}")
+            columns[1].metric("Shadow scores (challenger)", f"{counts['shadow_last_hour']:,}")
+            stale = counts["stale_metar_share"]
+            columns[2].metric(
+                "Scores on stale weather",
+                "n/a" if stale is None else f"{stale:.1%}",
+                help="Origin weather report missing or older than "
+                f"{settings.features.metar_max_age_min} minutes.",
             )
+            mean_p = counts["mean_p_del15"]
+            columns[3].metric(
+                METRIC_NAMES[catalog.MEAN_P], "n/a" if mean_p is None else f"{mean_p:.0%}"
+            )
+            base = counts["label_base_rate"]
+            columns[4].metric(
+                "Delayed 15+ min so far",
+                "n/a" if base is None else f"{base:.0%}",
+                help=f"Over {counts['labels_known']:,} departures with a known outcome.",
+            )
+        with card("outcomes"):
+            _outcomes(settled)
+        with card("quality"):
+            _performance(metrics)
+        with card("drift"):
+            _data_quality(metrics, drift)
+            if not metrics.empty:
+                with st.expander("Every number of the latest windows"):
+                    st.dataframe(monitoring_table(metrics), hide_index=True, width="stretch")
+        with card("alerts"):
+            st.subheader("Open alerts", anchor=False)
+            if alerts.empty:
+                st.caption("No open alerts for this run.")
+            else:
+                st.dataframe(
+                    alert_table(alerts),
+                    hide_index=True,
+                    width="stretch",
+                    column_config={
+                        "Raised (UTC)": st.column_config.TextColumn(width=115),
+                        "Severity": st.column_config.TextColumn(width=105),
+                        "Rule": st.column_config.TextColumn(width=130),
+                        "What happened": st.column_config.TextColumn(width=740),
+                    },
+                )
         with st.container(horizontal=True):
             for name, url in settings.dashboard.links.items():
                 st.link_button(
@@ -944,6 +1031,12 @@ def page_what_if() -> None:
     if answer is None:
         st.error(f"Cannot score this flight: {error}")
         return
+    with card("answer"):
+        _what_if_answer(answer)
+
+
+def _what_if_answer(answer: dict[str, Any]) -> None:
+    """The score of the hypothetical flight, what drives it and what was not known."""
     columns = st.columns(4)
     columns[0].metric("P(delay ≥ 15 min)", percent_text(answer["p_del15"]))
     columns[1].metric(
@@ -987,7 +1080,9 @@ PAGES: dict[str, Any] = {}
 
 
 def pages() -> list[Any]:
-    """The navigation, in the order of chapter 09's page table (Live is P1, T7.2)."""
+    """The navigation: first the controller's pages, then the two about the system itself."""
+    from cascade.dashboard.lifecycle import page_lifecycle
+
     PAGES.update(
         network=st.Page(
             page_network, title="Network", url_path="network", default=True, icon=":material/map:"
@@ -998,14 +1093,17 @@ def pages() -> list[Any]:
         rotation=st.Page(
             page_rotation, title="Rotation chain", url_path="rotation", icon=":material/flight:"
         ),
+        what_if=st.Page(
+            page_what_if, title="What-if", url_path="what-if", icon=":material/science:"
+        ),
         health=st.Page(
             page_health,
             title="Model & data health",
             url_path="health",
             icon=":material/monitor_heart:",
         ),
-        what_if=st.Page(
-            page_what_if, title="What-if", url_path="what-if", icon=":material/science:"
+        lifecycle=st.Page(
+            page_lifecycle, title="ML lifecycle", url_path="lifecycle", icon=":material/cycle:"
         ),
     )
     return list(PAGES.values())

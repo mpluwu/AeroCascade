@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 import pytest
 
+from cascade.dashboard import queries
 from cascade.dashboard.queries import rank, sim_clock
 
 START = datetime(2026, 7, 15, tzinfo=UTC)
@@ -62,3 +63,13 @@ def test_rank_by_probability_alone_when_beta_is_zero() -> None:
 
 def test_rank_of_nothing_is_an_empty_table_with_a_risk_column() -> None:
     assert "risk" in rank(frame().iloc[0:0], 1.0, 0.5).columns
+
+
+def test_caught_counts_the_late_flights_among_the_riskiest() -> None:
+    frame = pd.DataFrame(
+        {"p_del15": [0.9, 0.8, 0.2, 0.1], "late": [True, False, True, False]},
+    )
+    assert queries.caught(frame, 0.5) == 0.5
+    assert queries.caught(frame, 0.01) == 0.5  # never fewer than one flight
+    assert queries.caught(frame[~frame["late"]], 0.5) is None
+    assert queries.caught(frame.head(0), 0.5) is None

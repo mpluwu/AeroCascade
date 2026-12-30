@@ -10,10 +10,11 @@ look is in `src/cascade/dashboard/.streamlit/config.toml`; colours come from the
 
 | Page | Content | P |
 |---|---|---|
-| Network | Map (pydeck) of airports over state borders that ship with the package, so it needs no internet: size = scheduled departures in the next 2 h, colour = flight category; hub table with weather, `o_overdue_deps_now`, mean departure delay last 60 min | P0 |
+| Network | Five numbers for the whole network; map (pydeck) of airports over state borders that ship with the package, so it needs no internet: size = scheduled departures in the next 2 h, colour = flight category; next to it the hubs with weather, traffic, `o_overdue_deps_now`, mean departure delay last 60 min and flights on the alert list | P0 |
 | At-risk flights | Flights departing in the next 4 h ranked by `risk = α·p_del15 + β·min(q90/120, 1)` (α, β from config, adjustable in a menu above the table — W2 decoupled objectives). Columns: flight, route, sched dep (local), tail, horizon, `p_del15` bar, q50/q90, risk trend of the last scores, top 3 factors from `/explain`, trigger of the last update. The alert list is the top `alert_budget_share` of the network's departures in the window, with factors; the rest follows in a second table, and a filter never changes which flights are on the list. Filters: origin, hub only, minimum probability | P0 |
 | Rotation chain | Select a tail (or a row of the at-risk table): the chain in one sentence, a timeline of the legs with scheduled vs actual or projected blocks (q50, tail to q90), score history per leg on the same clock, slack per turn and propagated delay estimate. Shows the cascade re-scoring visually | P0 |
-| Model & data health | Latest window metrics (PR-AUC, Brier, ECE, base rate vs mean prediction), drift share, stale-METAR share, alerts; links to Grafana, MLflow, Airflow | P0 |
+| Model & data health | Predicted against actual share of late departures per hour, latest window metrics (PR-AUC, Brier, ECE, base rate vs mean prediction), drift share, stale-METAR share, alerts; links to Grafana, MLflow, Airflow | P0 |
+| ML lifecycle | One card per stage (data, features, training and evaluation, deployment, monitoring, continual learning), the champion against its best baseline on the test months, every model version with its gate decision, and the alert list's value at hubs and at other airports. Test results and decisions come from the MLflow registry | P0 |
 | Live | Live hub weather from `cascade_live`, active FAA NAS programs, what-if scoring form (live mode); clear banner: "live weather only, no live flight data" | P1 |
 | What-if (sim) | Same form against the sim airport state at the current sim time | P0 |
 

@@ -132,3 +132,45 @@ def action_text(action: Any) -> str:
     if text.startswith(TRIGGER_FAILED):
         return "retraining could not start, will be tried again"
     return _ACTIONS.get(text, text)
+
+
+# --- Models --------------------------------------------------------------------------------------
+
+_BASELINES: Final = {
+    "B0": "hourly delay rate",
+    "B1": "route and hour history",
+    "B2": "rotation rule",
+    "B3": "logistic regression",
+}
+_REASONS: Final = {
+    "new_month": "a new month of data",
+    "alert": "a quality alert",
+    "manual": "started by hand",
+}
+
+
+def share_text(value: Any) -> str:
+    """Return a share as text with one decimal, or ``n/a``."""
+    return "n/a" if value is None or math.isnan(float(value)) else f"{float(value):.1%}"
+
+
+def baseline_text(name: Any) -> str:
+    """Say what a baseline does instead of its number."""
+    return _BASELINES.get(str(name), str(name or "simple rule"))
+
+
+def reason_text(tags: dict[str, Any]) -> str:
+    """Say why a version was trained, from the tags the training job left on it."""
+    if tags.get("skeleton") == "true":
+        return "first end-to-end test"
+    reason = str(tags.get("trigger_reason") or "")
+    return _REASONS.get(reason, reason.replace("_", " ")) or "first full training"
+
+
+def decision_text(tags: dict[str, Any], record: dict[str, Any]) -> str:
+    """Say what happened to a version at the gate and after it."""
+    if tags.get("rolled_back_at"):
+        return "rolled back"
+    if tags.get("manual_promotion"):
+        return "promoted by a person"
+    return str(record.get("decision") or "waiting")

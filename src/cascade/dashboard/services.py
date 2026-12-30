@@ -38,6 +38,8 @@ class Services:
 
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
         self._bento = settings.scorer.bento_url.rstrip("/")
+        self._mlflow = settings.mlflow.tracking_uri.rstrip("/")
+        self._model = settings.registry.model_name
         self._probes = {
             "bento": f"{self._bento}/readyz",
             "processor": f"{settings.dashboard.processor_url.rstrip('/')}/healthz",
@@ -109,6 +111,47 @@ class Services:
         except (httpx.HTTPError, ValueError):
             return None
 
+    def _registry_get(self, path: str, **params: Any) -> dict[str, Any]:
+        response = self._client.get(f"{self._mlflow}/api/2.0/mlflow/{path}", params=params)
+        response.raise_for_status()
+        return dict(response.json())
+
+    def registry(self, limit: int = 8) -> dict[str, Any] | None:
+        """Return the model registry's aliases and newest versions, or ``None``.
+
+        MLflow is asked over its REST API, so the dashboard image does not need its client.
+        """
+        try:
+            model = self._registry_get("registered-models/get", name=self._model)
+            found = self._registry_get(
+                "model-versions/search", filter=f"name='{self._model}'", max_results=200
+            )
+            aliases = {
+                item["alias"]: str(item["version"])
+                for item in model["registered_model"].get("aliases", [])
+            }
+            versions = [
+                {
+                    "version": str(item["version"]),
+                    "created": pd.Timestamp(int(item["creation_timestamp"]), unit="ms", tz="UTC"),
+                    "run_id": item.get("run_id"),
+                    "tags": _pairs(item.get("tags", [])),
+                }
+                for item in found.get("model_versions", [])
+            ]
+        except (httpx.HTTPError, ValueError, KeyError):
+            return None
+        versions.sort(key=lambda item: int(item["version"]), reverse=True)
+        return {"aliases": aliases, "versions": versions[:limit]}
+
+    def training_run(self, run_id: str) -> dict[str, dict[str, Any]] | None:
+        """Return the metrics, parameters and tags of one training run, or ``None``."""
+        try:
+            data = self._registry_get("runs/get", run_id=run_id)["run"]["data"]
+        except (httpx.HTTPError, ValueError, KeyError):
+            return None
+        return {name: _pairs(data.get(name, [])) for name in ("metrics", "params", "tags")}
+
     def health(self) -> list[Health]:
         """Probe BentoML's ``/readyz`` and the processor's and scorer's ``/healthz``."""
         results = []
@@ -121,6 +164,11 @@ class Services:
             except httpx.HTTPError as error:
                 results.append(Health(service, url, False, type(error).__name__))
         return results
+
+
+def _pairs(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """MLflow answers metrics, parameters and tags as ``[{"key": ..., "value": ...}]``."""
+    return {str(item["key"]): item.get("value") for item in items}
 
 
 def _reason(response: httpx.Response) -> str:
