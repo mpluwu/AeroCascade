@@ -1054,6 +1054,7 @@ def validate_flights_command(
 
     configure_logging("validate-flights", level="WARNING")
     settings = get_settings()
+    settings.reports_path / "data" / "revalidation"
     failed: list[str] = []
     for month in _months(start, end):
         path = processed_path(settings.data_path, month)
@@ -1087,6 +1088,7 @@ def validate_metar_command(
 
     configure_logging("validate-metar", level="WARNING")
     settings = get_settings()
+    settings.reports_path / "data" / "revalidation"
     failed: list[str] = []
     for year in sorted({int(month[:4]) for month in _months(start, end)}):
         verdict = validate_metar(
