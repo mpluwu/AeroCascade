@@ -62,9 +62,9 @@ From the implementation (T5.4):
 - Login is a dev-only simplification: Airflow's Simple Auth Manager with one admin user whose
   password comes from `.env`; the start script writes it to the passwords file so it never appears
   on a command line. Not for anything reachable from outside localhost.
-- DAGs are unpaused at creation, so while Airflow runs the monthly DAG asks BTS daily at 05:17 UTC
-  and builds a new month on its own; `airflow dags pause` stops that. With `catchup=False` the
-  scheduler also starts the latest daily interval as soon as Airflow first comes up.
+- DAGs are paused at creation, so a new setup downloads and trains nothing until someone unpauses a
+  DAG. Once unpaused, the monthly DAG asks BTS daily at 05:17 UTC and builds a new month on its own;
+  with `catchup=False` the scheduler also starts the latest daily interval at once.
 - The image's entrypoint hands any first word other than `bash` or `python` to `airflow`, so the
   start script runs as `bash /opt/cascade-airflow-start.sh`.
 - Airflow's safe-mode discovery parses only files that mention both "airflow" and "dag"; a DAG

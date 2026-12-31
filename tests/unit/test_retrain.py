@@ -12,7 +12,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from mlflow.tracking import MlflowClient
+from typer.testing import CliRunner
 
+from cascade.cli import app
 from cascade.common.config import Settings, load_settings
 from cascade.training.dataset import dataset_path, label_snapshots
 from cascade.training.model import train_model
@@ -205,7 +207,10 @@ def write_splits(
 
 
 def test_retrain_gate_promote_and_rollback(
-    local_mlflow: str, make_split: Callable[..., pd.DataFrame], tmp_path: Path
+    local_mlflow: str,
+    make_split: Callable[..., pd.DataFrame],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = tmp_path / "configs" / "default.yaml"
     config.parent.mkdir()
@@ -279,11 +284,26 @@ def test_retrain_gate_promote_and_rollback(
     tag = json.loads(client.get_model_version(name, version).tags["gate_decision"])
     assert tag["gate"] == "holdout" and tag["holdout_month"] == "2026-06"
     assert (settings.reports_path / "eval" / result.run_id / "gate.md").is_file()
+    # A dry run names both versions and changes nothing: no alias, no tag, no alert row.
+    before = aliases(settings)
+    with monkeypatch.context() as patch:
+        alerts: list[Any] = []
+        patch.setattr("cascade.training.promotion._record_alert", lambda *a: alerts.append(a))
+        patch.setattr("cascade.common.config.get_settings", lambda: settings)
+        assert rollback(settings, dry_run=True) == (version, str(first.model_version))
+        shown = CliRunner().invoke(app, ["registry", "rollback", "--dry-run"])
+        assert shown.exit_code == 0, shown.output
+        assert f"would withdraw v{version} and restore v{first.model_version}" in shown.output
+        assert alerts == []
+    assert aliases(settings) == before
+    assert "rolled_back_at" not in client.get_model_version(name, version).tags
     # Rollback restores the old champion once; a second rollback has nothing to go back to.
     assert rollback(settings) == (version, str(first.model_version))
     assert aliases(settings)[registry.champion_alias] == str(first.model_version)
     with pytest.raises(LookupError, match="previous"):
         rollback(settings)
+    with pytest.raises(LookupError, match="previous"):
+        rollback(settings, dry_run=True)
     # A manual promotion (drill C) records why.
     assert promote(settings, version, "drill") == str(first.model_version)
     assert "manual_promotion" in client.get_model_version(name, version).tags

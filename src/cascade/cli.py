@@ -673,14 +673,21 @@ def registry_promote(
 
 
 @registry_app.command("rollback")
-def registry_rollback() -> None:
+def registry_rollback(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show both versions only: no alias, tag or record changes."
+    ),
+) -> None:
     """Move champion back to previous; BentoML follows within serving.alias_poll_s."""
     from cascade.common.config import get_settings
     from cascade.common.logs import configure_logging
     from cascade.training.promotion import rollback
 
     configure_logging("registry")
-    withdrawn, restored = rollback(get_settings())
+    withdrawn, restored = rollback(get_settings(), dry_run=dry_run)
+    if dry_run:
+        typer.echo(f"dry run: would withdraw v{withdrawn} and restore v{restored}; nothing changed")
+        return
     typer.echo(f"champion rolled back from v{withdrawn} to v{restored}")
 
 

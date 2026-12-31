@@ -190,11 +190,11 @@ Postgres database `airflow`). **Dev-only login:** one admin user, `AIRFLOW_ADMIN
 
 Every task is one `cascade` command ([ADR-008](docs/adr/008-airflow-calls-cli-in-isolated-venv.md)),
 so a task can be rerun by hand with the same command. The image installs the code non-editable:
-after a change under `src/`, `make up-airflow` rebuilds it. DAGs are not paused, so while Airflow
-runs it ingests a newly published BTS month and retrains on its own; `docker compose exec airflow
-airflow dags pause cascade_ingest_bts_monthly` stops that. `cascade_evaluate_and_promote` is paused
-by a human decision (2026-12-07): new-month models now see the replay months,
-so a gate pass waits for a person.
+after a change under `src/`, `make up-airflow` rebuilds it. In a new setup every DAG starts paused
+and must be unpaused in the Airflow UI before it runs; a triggered run of a paused DAG waits as
+*queued*. Once unpaused, `cascade_ingest_bts_monthly` ingests a newly published BTS month and
+retrains on its own. `cascade_evaluate_and_promote` stays paused by a human decision (2026-12-07):
+new-month models now see the replay months, so a gate pass waits for a person.
 
 Drill logs (`docs/spec/07` §8) go to `reports/assets/drills/`: `uv run cascade report drill
 --drill A --sim-run-id SIM` reads a drill's sim run back from Postgres (alerts, window metrics) and
