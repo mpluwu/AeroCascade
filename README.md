@@ -27,7 +27,7 @@ Following the aircraft is what makes it work: trained without the rotation featu
 
 | The running system | Measured |
 |---|---|
-| Event to new prediction in the database (p95) | 0.47 s |
+| Event to new prediction in the database (p95) | 0.41 s with one model, up to 2.4 s with the challenger and monitoring running |
 | Scoring service at 50 requests/s (p99) | 98.6 ms |
 | Live features equal to the offline ones, one full day | 14,857 of 14,857 predictions |
 | Processor and scorer killed during a run | 5,546 of 5,546 predictions arrived, no duplicates |
