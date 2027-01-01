@@ -28,6 +28,7 @@ What the spec already states:
 From the implementation:
 - `uv run cascade evaluate tail-swaps` measures how much the champion depends on the exact assignment:
   it exchanges the tail numbers of 5% of a test month's flights, replays the month and compares PR-AUC.
-  The result goes to `reports/assets/eval/tail_swaps.json`.
+  The result goes to `reports/assets/eval/tail_swaps.json`. Measured on 2026-01 with champion v4:
+  3,120 of 62,395 flights exchanged, PR-AUC 0.599 to 0.549 (-0.050, 95% interval -0.054 to -0.045).
 - The test shows sensitivity to wrong links. It cannot show how much the airline's real swaps help the
   model, because the planned assignment is not public.

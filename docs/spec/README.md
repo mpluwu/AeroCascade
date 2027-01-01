@@ -26,6 +26,20 @@ against the real services.
 - **P1 — should.** Strong additions once P0 works end to end.
 - **P2 — could.** Only with spare time; never at the expense of P0 quality.
 
+## Golden rules
+Comments in the code and the decision records refer to these by number.
+
+1. **Point in time.** A feature as of T uses only records with `available_at <= T`.
+2. **No leakage columns.** Nothing that is known only after departure is a feature of that flight.
+3. **UTC everywhere.** Local time is only for display and calendar features.
+4. **One feature engine.** Backfill, stream processor and what-if API call the same functions.
+5. **Determinism.** The same inputs, config and seed give the same features, ids and metrics.
+6. **Time-based evaluation.** No random splits; all snapshots of a flight stay in one split.
+7. **No data in git.** Data is versioned with DVC, models with MLflow.
+8. **Polite to public APIs.** Cache, wait between requests, retry with backoff, name ourselves.
+9. **Public data only.** No proprietary airline data, no secrets in the repository.
+10. **Evidence, not prose.** Generated files hold tables and figures; we write the conclusions.
+
 ## Glossary
 | Term | Meaning |
 |---|---|
