@@ -1,7 +1,8 @@
 # Cascade runbook
 
 How to run, watch and repair the platform on one machine (chapter 07 §9). Commands run from the
-repository root in WSL. The README explains what each part is; this page says what to do.
+repository root in WSL. The [operations reference](operations.md) explains what each part is; this
+page says what to do.
 
 **State on 2026-12-07.** Champion `cascade-del15` v4 by human decision,
 `cascade_evaluate_and_promote` paused in Airflow, `scope.data_end` 2026-08 while 2026-09 is in

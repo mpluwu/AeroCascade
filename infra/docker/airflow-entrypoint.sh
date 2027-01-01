@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Airflow standalone with the admin user and password from .env (dev only, see README).
+# Start Airflow standalone with the admin user and password from .env (dev only, see docs/operations.md).
 #
 # Airflow 3's Simple Auth Manager reads passwords from a JSON file and would otherwise generate a
 # random one at every start. The file is written from the environment here, so the password never
