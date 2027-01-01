@@ -87,7 +87,7 @@ up-core: .env ## Build and start the core services; exits 0 only when all are he
 	$(COMPOSE_CORE) build
 	@$(COMPOSE_CORE) up --detach --wait --wait-timeout $(UP_TIMEOUT_S) $(CORE_LONG_RUNNING) || { \
 		echo "make up-core: services did not become healthy, see: make ps, make logs SERVICE=<name>" >&2; \
-		echo "A Postgres that stays unhealthy did not finish its init scripts: see README." >&2; exit 1; }
+		echo "A Postgres that stays unhealthy did not finish its init scripts: see docs/operations.md." >&2; exit 1; }
 	$(COMPOSE_CORE) up --detach kafka-init
 	@for job in $(CORE_INIT_JOBS); do \
 		timeout $(UP_TIMEOUT_S) $(COMPOSE_CORE) wait $$job >/dev/null 2>&1 || { \

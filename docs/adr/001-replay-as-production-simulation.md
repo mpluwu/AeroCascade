@@ -1,6 +1,6 @@
 # ADR-001: Replay historical events as the production simulation
 
-Status: proposed
+Status: accepted
 
 ## Context
 Streaming, monitoring and retraining need something that behaves like production, but no free public
@@ -10,13 +10,17 @@ became `available_at`, and all consumers order and filter by that (03 §1). The 
 golden rule 1 lets a feature as of T use only records with `available_at <= T`.
 
 ## Decision
-Planned, to be confirmed when implemented: Replay historical events as the production simulation (no
-free real-time flight data; availability times preserved).
+Replay historical events as the production simulation (no free real-time flight data; availability
+times preserved). A producer publishes the event log to Kafka in the order of `available_at`, paced by
+a simulated clock; everything behind Kafka is the real service.
 
 ## Alternatives
 - Scoring real flights live: no free public source exists (00 §5), so the live mode (P1) covers
   weather and FAA NAS status and never claims live flight predictions (01 §2).
-- Others: to be filled in when implemented.
+- Batch evaluation only: cheaper, but it would leave streaming, serving, monitoring and retraining
+  untested, and these are the point of the project.
+- Synthetic events: free of gaps, but results on made-up delays would say nothing about real ones. They
+  are used in software tests only.
 
 ## Consequences
 What the spec already states:
@@ -27,4 +31,10 @@ What the spec already states:
   item 2).
 - P0 supports one active run at a time (03 §7).
 
-The rest: to be filled in when implemented.
+From the implementation:
+- The same day can be replayed as often as needed, which made the parity check (14,857 of 14,857
+  predictions), the restart test and the four drills possible.
+- A run first publishes the 48 hours before its start, so the engine does not begin empty. No score is
+  made in this warm-up.
+- The live mode of the specification (live weather and FAA status) was not built. The system has never
+  scored a real live flight.

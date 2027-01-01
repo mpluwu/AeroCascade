@@ -548,7 +548,7 @@ services:
   # --- airflow profile (T5.4): `airflow standalone` with LocalExecutor and its metadata in the
   # Postgres database `airflow`. DAG tasks call /opt/cascade-venv/bin/cascade (ADR-008) and work on
   # the host's data/ and reports/, as the host-side CLI does. Dev-only login: one admin user whose
-  # password comes from .env (README).
+  # password comes from .env (docs/operations.md).
   airflow:
     profiles: [airflow]
     image: cascade-airflow:3.3.2
