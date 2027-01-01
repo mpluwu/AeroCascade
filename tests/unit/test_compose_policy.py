@@ -422,6 +422,12 @@ def test_mlflow_accepts_both_the_container_and_the_host_address() -> None:
     assert "*" not in allowed
 
 
+def test_airflow_dags_start_paused() -> None:
+    # Unpaused, a first start could download a new BTS month and retrain with nobody asking for it.
+    environment = services()["airflow"]["environment"]
+    assert environment["AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION"] == "true"
+
+
 # --- Agreement with the config --------------------------------------------------------------------
 
 

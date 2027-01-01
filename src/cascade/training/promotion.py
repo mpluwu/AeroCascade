@@ -389,8 +389,11 @@ def promote(settings: Settings, version: str, reason: str = "manual") -> str | N
     return old
 
 
-def rollback(settings: Settings) -> tuple[str, str]:
-    """Move ``champion`` back to ``previous``; returns ``(withdrawn, restored)``."""
+def rollback(settings: Settings, dry_run: bool = False) -> tuple[str, str]:
+    """Move ``champion`` back to ``previous``; returns ``(withdrawn, restored)``.
+
+    ``dry_run`` returns the same two versions and changes nothing: no alias, tag or alert row.
+    """
     registry = settings.registry
     name = registry.model_name
     client = _client(settings)
@@ -398,6 +401,9 @@ def rollback(settings: Settings) -> tuple[str, str]:
     withdrawn = alias_version(client, name, registry.champion_alias)
     if restored is None or withdrawn is None:
         raise LookupError(f"{name} has no {registry.previous_alias!r} version to roll back to")
+    if dry_run:
+        log.info("registry.rollback_dry_run", withdrawn=withdrawn, restored=restored)
+        return withdrawn, restored
     client.set_registered_model_alias(name, registry.champion_alias, restored)
     client.delete_registered_model_alias(name, registry.previous_alias)
     decided = datetime.now(UTC).isoformat(timespec="seconds")
