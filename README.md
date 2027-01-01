@@ -27,10 +27,10 @@ Following the aircraft is what makes it work: trained without the rotation featu
 
 | The running system | Measured |
 |---|---|
-| Event to new prediction in the database (p95) | 0.47 s |
+| Event to new prediction in the database (p95) | 0.41 s with one model, up to 2.4 s with the challenger and monitoring running |
 | Scoring service at 50 requests/s (p99) | 98.6 ms |
 | Live features equal to the offline ones, one full day | 14,857 of 14,857 predictions |
-| Processor and scorer killed during a run | 5,546 of 5,546 predictions correct, no duplicates |
+| Processor and scorer killed during a run | 5,546 of 5,546 predictions arrived, no duplicates |
 | Quality alert to a retrained model in charge | 14 min, without help |
 
 ## How it works
@@ -110,10 +110,12 @@ known as soon as the flight leaves, so nobody has to label anything by hand. Bet
 
 - One airline, and no information about crew, maintenance, gates or air traffic control.
 - The records show which aircraft flew, not which one was planned, so the rotation features may look
-  slightly better than in real use ([ADR-010](docs/adr/010-realized-tail-assignments.md)).
+  better than in real use ([ADR-010](docs/adr/010-realized-tail-assignments.md)). The model depends on
+  this link: when 5% of January's flights exchange their aircraft, PR-AUC falls from 0.599 to 0.549.
 - Evening flights on the last day of each month are missing from the training and test sets because
   of a time-zone error found late (0.6% of flights). Scoring them changes the test PR-AUC by 0.0001.
-- The feature-drift alert never fired in 92 replayed days, so it is not proven yet.
+- The feature-drift alert has never fired: on all 92 days we checked (July to September 2026), at most
+  44% of the features drifted and the threshold is 50%. It is not proven yet.
 - Cascade has never scored a real live flight, and it has no user login. It gives advice only, and a
   person makes every decision.
 
