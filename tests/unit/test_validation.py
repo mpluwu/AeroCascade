@@ -196,3 +196,45 @@ def test_normalize_year_writes_the_clean_rows_and_quarantines_the_rest(settings:
     assert written["raw_metar"].tolist() == ["ok"]
     quarantined = pd.read_parquet(quarantine_path(settings.data_path, "metar", "2026"))
     assert quarantined["raw_metar"].tolist() == ["bad wind"]
+
+
+def test_validate_cli_does_not_overwrite_initial_results(
+    settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from cascade.cli import app
+    from cascade.normalize.flights import processed_path as flights_path
+
+    # 1. Seed initial validation results with a quarantined row (simulating the first run).
+    initial_rows = frame(flight(1), flight(2, sched_block_min=5.0))
+    initial_verdict = validate_flights(settings, initial_rows, "2026-07")
+    write_results(settings.reports_path, initial_verdict.results)
+
+    initial_files = {
+        path.relative_to(settings.reports_path): path.read_text(encoding="utf-8")
+        for path in settings.reports_path.rglob("*")
+        if path.is_file()
+    }
+    initial_summary = summary_table(settings.reports_path)
+
+    # 2. Write already-cleaned flights so the CLI re-validation passes with 0 failures.
+    clean_file = flights_path(settings.data_path, "2026-07")
+    clean_file.parent.mkdir(parents=True, exist_ok=True)
+    initial_verdict.clean.to_parquet(clean_file, index=False)
+
+    # 3. Point the CLI's get_settings() at our temp settings and run `cascade validate flights`.
+    monkeypatch.setattr("cascade.common.config.get_settings", lambda: settings)
+    result = CliRunner().invoke(app, ["validate", "flights", "--start", "2026-07"])
+    assert result.exit_code == 0, result.output
+
+    # 4. Original result files must stay unchanged.
+    for rel_path, original_content in initial_files.items():
+        assert (settings.reports_path / rel_path).read_text(encoding="utf-8") == original_content
+
+    # 5. Re-validation results must exist in the separate folder.
+    reval_dir = settings.reports_path / "data" / "revalidation"
+    assert any(path.is_file() for path in reval_dir.rglob("*"))
+
+    # 6. summary_table() must ignore the revalidation folder.
+    pd.testing.assert_frame_equal(summary_table(settings.reports_path), initial_summary)
